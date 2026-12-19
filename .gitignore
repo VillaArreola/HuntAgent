@@ -1,0 +1,31 @@
+# Entorno y compilación local
+.venv/
+__pycache__/
+*.py[cod]
+.pyinstaller/
+dist/
+build/
+*.spec
+*.exe
+*.zip
+*.tmp
+*.sha256
+
+# Datos de cada equipo
+capturas_caza/
+*.png
+!assets/*.png
+!docs/hunt-agent.png
+!docs/almacenamiento.png
+logs/
+*.log
+*.log.*
+*.csv
+perfiles_caza.json
+preferencias.json
+.env
+.env.*
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

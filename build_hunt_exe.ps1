@@ -1,0 +1,43 @@
+$ErrorActionPreference = "Stop"
+$python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $python)) { throw "Crea .venv e instala requirements.txt primero." }
+if (Get-Process -Name "HuntAgent" -ErrorAction SilentlyContinue) {
+    throw "Cierra HuntAgent.exe antes de reconstruirlo."
+}
+
+Push-Location $PSScriptRoot
+try {
+    $version = & $python -B -c "from hunt_config import VERSION; print(VERSION)"
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Version no valida" }
+    & $python -B -m unittest discover -s tests -p "test_hunt*.py"
+    if ($LASTEXITCODE -ne 0) { throw "Fallaron las pruebas de Hunt Agent" }
+
+    $manifest = Get-Content -Raw -LiteralPath 'assets\templates.json' | ConvertFrom-Json
+    $data = @('--add-data', "$PSScriptRoot/assets/templates.json:assets")
+    foreach ($entry in $manifest.PSObject.Properties) {
+        if ($entry.Name -notmatch '^[a-z0-9_]+$') { throw "Nombre de plantilla no valido" }
+        $file = "assets/$($entry.Name).png"
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $entry.Value) {
+            throw "Plantilla modificada: $file"
+        }
+        $data += @('--add-data', "$($PSScriptRoot)/$($file):assets")
+    }
+    $options = @('--noconfirm', '--onefile', '--noconsole', '--name', 'HuntAgent',
+        '--distpath', $PSScriptRoot, '--workpath', '.pyinstaller/work',
+        '--specpath', '.pyinstaller/spec')
+    & $python -m PyInstaller @options @data 'Iniciar_Caza.pyw'
+    if ($LASTEXITCODE -ne 0) { throw "Fallo PyInstaller" }
+
+    $dist = Join-Path $PSScriptRoot "dist"
+    New-Item -ItemType Directory -Path $dist -Force | Out-Null
+    $zip = Join-Path $dist "HuntAgent-v$version-Windows.zip"
+    Compress-Archive -LiteralPath 'HuntAgent.exe','LEEME.txt' -DestinationPath $zip -Force
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path $zip -Leaf)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+    & $python -B tests/check_release.py $zip
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo validar el ZIP" }
+    Write-Host "Paquete creado: $zip"
+}
+finally {
+    Pop-Location
+}

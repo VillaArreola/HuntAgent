@@ -1,0 +1,28 @@
+Hunt Agent  |  Windows 10 y 11 de 64 bits
+
+1. Extrae el ZIP en una carpeta de usuario con permiso de escritura.
+   No ejecutes la aplicación directamente desde el comprimido.
+2. Requisitos
+   BlueStacks 5 con ADB habilitado en 127.0.0.1:5555 y resolución 1080 × 1920.
+   C:\Program Files\BlueStacks_nxt\HD-Adb.exe
+   Tesseract con el idioma inglés en C:\Program Files\Tesseract-OCR\tesseract.exe
+3. Deja el juego en el mapa y abre HuntAgent.exe. El panel espera tu orden.
+   Las plantillas están integradas. No necesitas Python ni carpetas de imágenes.
+4. Comprueba el nivel, los filtros, los golpes por baja y las lanzas por golpe.
+   Para probar una marcha, usa meta 0, una marcha y tope RTP 0.
+5. Al pulsar Iniciar caza, el bot controla la instancia mediante ADB.
+   Las bajas y el gasto son estimaciones. Con meta diaria, el tope RTP Auto
+   equivale a meta por golpes. Escribe 0 para impedir teletransportes.
+   Usa Detener seguro al terminar. No abras dos instancias a la vez.
+
+Datos locales
+En Límites y herramientas puedes desactivar o limpiar las capturas automáticas.
+Se conservan hasta 10 errores y 20 capturas de depuración. Las capturas
+manuales se guardan aparte. El historial de errores conserva el texto.
+Los logs rotan en tres archivos de 5 MiB, contando el activo.
+
+Actualizaciones
+Cierra el programa y reemplaza HuntAgent.exe en la misma carpeta.
+Conserva perfiles_caza.json, preferencias.json, registro_caza.csv y
+registro_errores.csv. Al migrar desde el proyecto anterior puedes copiar
+esos archivos a una carpeta nueva. No compartas tus datos con otros usuarios.
