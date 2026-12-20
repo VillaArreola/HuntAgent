@@ -2,7 +2,11 @@
 
 **v1.0.0 · Windows x64 · BlueStacks 5**
 
-Hunt Agent automatiza la caza de monstruos de nivel 1 a 6 en una instancia local de BlueStacks. Desde el panel puedes elegir el nivel, limitar la distancia y los teletransportes, guardar perfiles y seguir el progreso de la meta diaria.
+Hunt Agent automatiza la caza de monstruos de nivel 1 a 6 en **Call of Spartan** usando una instancia local de BlueStacks 5. **La v1.0.0 requiere supervisión.** Si un error o una alerta detiene la sesión, te alertara para que soluciones y reinicies la caza. El objetivo de la próxima versión es agregar un manejo de erroes para que automaticamente pueda reiniciar la caza.
+
+Desde el panel puedes elegir el nivel, limitar la distancia y los teletransportes, guardar perfiles y seguir el progreso de la meta diaria.
+
+*Hunt Agent is a Call of Spartan auto hunt bot for BlueStacks 5. It hunts level 1–6 monsters under player supervision.*
 
 ![Panel de Hunt Agent durante una sesión simulada de nivel 5](docs/hunt-agent.png)
 
