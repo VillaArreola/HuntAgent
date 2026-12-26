@@ -87,6 +87,38 @@ class RapidTests(unittest.TestCase):
     def test_cli_default_and_opt_in(self):
         self.assertFalse(create_parser().parse_args([]).fast)
         self.assertTrue(create_parser().parse_args(["--fast"]).fast)
+        for flags, enabled in (([], False), (["--randomize-actions", "--visit-city"], True)):
+            args = create_parser().parse_args(flags)
+            self.assertEqual((args.randomize_actions, args.visit_city), (enabled, enabled))
+
+    def test_variation_changes_only_navigation_in_both_modes(self):
+        for fast in (True, False):
+            with self.subTest(fast=fast):
+                agent = self.agent(["base", "search", "cerberus", "cerberus", "cerberus_info",
+                                    "formation", "marching"], fast_mode=fast, randomize_actions=True)
+                with patch("hunt_agent.random.randint", side_effect=lambda lo, hi: hi) as rng, \
+                        patch.object(self.vision, "monster_distance_km", return_value=(9, "KM 9")), \
+                        patch.object(self.vision, "monster_name", return_value="Cerberus"):
+                    self.assertEqual(agent.run(adb_verified=True), 0)
+                self.assertEqual(rng.call_count, 9)
+                self.assertEqual(agent.adb.tap.call_args_list, [
+                    call((75, 1233)), call((888, 1753)), call((543, 943)),
+                    call(CONFIG.single_attack_point), call(CONFIG.challenge_point)])
+                self.assertAlmostEqual(agent.wait.call_args_list[0].args[0],
+                                       (0.14 if fast else self.config.action_delay) + 0.08)
+
+    def test_variation_bounds_and_stop(self):
+        agent = self.agent([], randomize_actions=True)
+        with patch("hunt_agent.random.randint", side_effect=lambda lo, hi: lo):
+            self.assertTrue(agent.tap((1, 2), "navegación", vary=True))
+            agent.adb.tap.assert_called_once_with((0, 0))
+            agent.wait.assert_called_once_with(self.config.action_delay)
+        with patch("hunt_agent.random.randint") as rng:
+            self.assertTrue(agent.tap(CONFIG.teleport_confirm_point, "Confirm"))
+            agent.stop_requested = True
+            self.assertFalse(agent.tap(CONFIG.search_icon_point, "lupa", vary=True))
+            rng.assert_not_called()
+            self.assertEqual(agent.adb.tap.call_count, 2)
 
     def test_reference_matrix(self):
         for target, valid in {
@@ -182,6 +214,38 @@ class RapidTests(unittest.TestCase):
         self.assertEqual(agent.adb.capture.call_count, 4)
         agent.adb.capture_action.assert_not_called()
         agent.adb.tap.assert_not_called()
+
+    def test_visit_once_then_require_two_clear_frames(self):
+        agent = self.agent([], visit_city=True, queue_start_grace=0)
+        agent.adb.capture.side_effect = [self.images[k] for k in (
+            "marching", "marching", "base", "marching", "base", "base")]
+        with patch("hunt_agent.random.randrange", return_value=0) as decision, \
+                patch.object(agent, "city_round_trip", return_value=True) as visit:
+            self.assertTrue(agent.wait_for_hunt_queue(own_march=True))
+        decision.assert_called_once_with(4)
+        visit.assert_called_once_with(visit=True)
+        self.assertEqual(agent.adb.capture.call_count, 6)
+
+    def test_skip_visits_for_existing_marches_disabled_or_inactive(self):
+        for enabled, own, frame in ((True, False, "marching"), (False, True, "marching"),
+                                    (True, True, "base")):
+            agent = self.agent([], visit_city=enabled, queue_start_grace=0)
+            agent.adb.capture.side_effect = [self.images[k] for k in (frame, "base", "base")]
+            with patch("hunt_agent.random.randrange", return_value=0):
+                self.assertTrue(agent.wait_for_hunt_queue(own_march=own))
+            agent.adb.tap.assert_not_called()
+            agent.adb.swipe.assert_not_called()
+
+    def test_city_movement_requires_kingdom_before_and_after(self):
+        for before, after in ((False, False), (True, False), (True, True)):
+            agent = self.agent(["formation"], automatic_captures=False)
+            with patch.object(agent, "require_map_visibility", return_value=self.images["formation"]), \
+                    patch("hunt_agent.random.choice", side_effect=[True, 80]), \
+                    patch.object(self.vision, "kingdom_button_visible", side_effect=[before, after]):
+                self.assertEqual(agent.city_round_trip(visit=True), before and after)
+            self.assertEqual(agent.adb.tap.call_count, 2 if before and after else 1)
+            self.assertEqual(agent.adb.swipe.call_count, int(before))
+            self.assertEqual(agent.stop_requested, not (before and after))
 
     def test_distance_punctuation(self):
         for text in ("KM. 23", "KM: 23", "KM 23"):

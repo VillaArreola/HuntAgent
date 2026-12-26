@@ -22,7 +22,10 @@ PROFILE_FIELDS = {
 
 def valid_fields(values: dict[str, object]) -> bool:
     required = PROFILE_FIELDS - {"teleport_from_bag"}
-    return required <= set(values) <= PROFILE_FIELDS | {"hits_per_monster", "spear_cost"}
+    flags = {"randomize_actions", "visit_city"}
+    optional = {"hits_per_monster", "spear_cost"} | flags
+    return (required <= set(values) <= PROFILE_FIELDS | optional
+            and all(isinstance(values.get(flag, False), bool) for flag in flags))
 
 
 class HuntProfileStore:

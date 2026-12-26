@@ -57,16 +57,42 @@ class RadarTests(unittest.TestCase):
         other[1440:1570, 49:56] = 0
         bot.adb.capture.side_effect = [self.radar(165), self.radar(551)]
         self.assertTrue(bot.select_radar_level(other))
-        self.assertEqual(bot.adb.tap.call_args_list, [call((125, 1505)), call((551, 1750))])
+        self.assertEqual(bot.adb.tap.call_args_list, [call((125, 1505)), call((566, 1750))])
         bot.adb.swipe.assert_not_called()
 
-    def test_swipe_only_when_tap_did_not_move_slider(self):
+    def test_late_response_does_not_repeat_tap(self):
         bot = self.bot(3)
         start = self.radar(551)
-        bot.adb.capture.side_effect = [start, start, start, self.search]
+        bot.adb.capture.side_effect = [start, start, self.search]
         self.assertTrue(bot.select_radar_level(start))
-        bot.adb.tap.assert_called_once_with((358, 1750))
-        bot.adb.swipe.assert_called_once_with((551, 1750), (358, 1750), 300)
+        bot.adb.tap.assert_called_once_with((373, 1750))
+        bot.adb.swipe.assert_not_called()
+
+    def test_adjusted_input_preserves_visual_centers(self):
+        for target, end in enumerate((165, 271, 373, 469, 566, 657), 1):
+            bot = self.bot(target)
+            bot.config = replace(bot.config, randomize_actions=True)
+            initial = self.radar(261 if target != 2 else 551)
+            bot.adb.capture.return_value = self.radar(RADAR_LEVEL_X[target - 1])
+            self.assertTrue(bot.select_radar_level(initial))
+            bot.adb.tap.assert_called_once_with((end, 1750))
+            bot.adb.swipe.assert_not_called()
+
+    def test_corrective_tap_depends_on_observed_level(self):
+        for start, end in ((261, 383), (551, 363)):
+            bot = self.bot(3)
+            initial = self.radar(start)
+            bot.adb.capture.side_effect = [initial] * 3 + [self.search]
+            self.assertTrue(bot.select_radar_level(initial))
+            self.assertEqual(bot.adb.tap.call_args_list, [call((373, 1750)), call((end, 1750))])
+            bot.adb.swipe.assert_not_called()
+
+    def test_unreadable_level_never_gets_a_blind_tap(self):
+        bot = self.bot(3)
+        bot.adb.capture.return_value = self.radar(399)
+        self.assertFalse(bot.select_radar_level(self.radar(399)))
+        bot.adb.tap.assert_not_called()
+        bot.adb.swipe.assert_not_called()
 
     def test_cannot_confirm_level_blocks_search(self):
         bot = self.bot(5)
@@ -74,6 +100,8 @@ class RadarTests(unittest.TestCase):
         self.assertFalse(bot.open_search())
         self.assertTrue(bot.stop_requested)
         self.assertNotIn(call(CONFIG.search_button_point), bot.adb.tap.call_args_list)
+        self.assertEqual(bot.adb.tap.call_count, 3)  # lupa y dos toques en la barra
+        bot.adb.swipe.assert_not_called()
         self.assertEqual(bot.searches_done, 0)
         bot.save_error.assert_called_once()
 
@@ -97,7 +125,8 @@ class GoalTests(unittest.TestCase):
 
     def test_average_counts_travel_and_spears_count_every_march(self):
         bot = self.bot(5, 2, 5194)
-        with patch("hunt_agent.time.perf_counter", side_effect=[100, 215]):
+        with patch("hunt_stats.monotonic", side_effect=[0, 100, 215]):
+            bot.clock.resume()
             self.hit(bot)
             self.assertEqual(bot.session_spears, 5194)
             self.assertFalse(bot.daily_goal_reached)
@@ -125,6 +154,38 @@ class GoalTests(unittest.TestCase):
         restored = self.bot(5, 3, 4900)
         self.assertEqual(restored.daily_monsters_today, 2)
         self.assertEqual(restored.registry_state.daily_spears, 5194 + 10000 + 14700)
+
+    @patch("hunt_stats.monotonic")
+    def test_three_hours_excluding_intervention_and_freeze(self, now):
+        bot = self.bot(5, 1, 5000)
+        bot.live = bot.interactive_recovery = True
+        bot.adb = Mock()
+        bot.save_error = Mock()
+        bot.wait = Mock(return_value=False)
+
+        def intervention(_timeout):
+            now.return_value += 1200
+            self.assertEqual(bot.clock.seconds, 3600)
+            bot.resume_after_intervention(try_back=True)
+            return True
+
+        def session():
+            now.return_value += 60
+            self.hit(bot)
+            now.return_value += 3540
+            bot._intervention_event.wait = intervention
+            self.assertTrue(bot.wait_for_intervention(None, "test", "pausa"))
+            now.return_value += 7200
+            self.hit(bot)
+            return 0
+
+        now.return_value = 100
+        bot._hunt_loop = session
+        self.assertEqual(bot.run(adb_verified=True), 0)
+        now.return_value += 500
+        self.assertEqual(bot.mean_hunt_seconds, 10740)
+        self.assertEqual(bot.clock.seconds, 10800)
+        bot.adb.back.assert_called_once()
 
     def test_legacy_history_validated_before_upgrade(self):
         with self.path.open("w", newline="", encoding="utf-8") as handle:

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import statistics
 import struct
 import subprocess
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -17,6 +20,23 @@ from hunt_config import HuntConfig
 from hunt_process import hidden_subprocess_kwargs
 
 LOGGER = logging.getLogger("hunt_agent")
+
+
+def bluestacks_ports(path: Path) -> list[int]:
+    """Usar el puerto efectivo de cada instancia, o el estático si falta."""
+    try:
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except OSError as exc:
+        LOGGER.warning("No se pudo leer la configuración de BlueStacks: %s", exc)
+        return []
+    ports: dict[str, dict[str, int]] = {}
+    for line in lines:
+        match = re.fullmatch(r'bst\.instance\.([^.]+)\.(status\.)?adb_port\s*=\s*"?([0-9]{1,5})"?', line.strip())
+        if match:
+            instance, status, value = match.groups()
+            if 0 < int(value) <= 65535:
+                ports.setdefault(instance, {})[status or "default"] = int(value)
+    return sorted({entry.get("status.") or entry["default"] for entry in ports.values()})
 
 
 class TapShell:
@@ -73,6 +93,8 @@ class TapShell:
 class AdbController:
     def __init__(self, config: HuntConfig):
         self.config = config
+        self.device = config.device
+        self._verified = False
         self.shell: TapShell | None = None
         self.raw_enabled = config.fast_mode
 
@@ -90,7 +112,7 @@ class AdbController:
             self.shell = None
 
     def _command(self, *args: str) -> list[str]:
-        return [str(self.config.adb_path), "-s", self.config.device, *args]
+        return [str(self.config.adb_path), "-s", self.device, *args]
 
     def run(
         self, *args: str, timeout: float = 20.0, retry: bool = True,
@@ -123,7 +145,7 @@ class AdbController:
         """Conecta HD-Adb al dispositivo local sin ejecutar acciones en el juego."""
         if not self.config.adb_path.exists():
             raise FileNotFoundError(f"No existe ADB: {self.config.adb_path}")
-        command = [str(self.config.adb_path), "connect", self.config.device]
+        command = [str(self.config.adb_path), "connect", self.device]
         last_error: Exception | None = None
         for attempt in range(1, self.config.adb_retries + 1):
             try:
@@ -149,20 +171,42 @@ class AdbController:
                     time.sleep(0.5)
         raise RuntimeError("No se pudo conectar ADB a BlueStacks") from last_error
 
-    def verify(self) -> None:
+    def _available(self, device: str) -> bool:
+        self.device = device
+        try:
+            if self.run("get-state", timeout=4, retry=False).stdout.strip() == b"device":
+                return True
+        except RuntimeError:
+            pass
+        try:
+            self.connect()
+            return self.run("get-state", timeout=4, retry=False).stdout.strip() == b"device"
+        except RuntimeError:
+            return False
+
+    def verify(self, choose: Callable[[list[int]], int | None] | None = None) -> None:
         if not self.config.adb_path.exists():
             raise FileNotFoundError(f"No existe ADB: {self.config.adb_path}")
-        try:
-            state = self.run("get-state").stdout.decode(errors="replace").strip()
-        except RuntimeError:
-            state = ""
-        if state != "device":
-            LOGGER.info("BlueStacks no esta conectado; se intentara conectar ADB")
-            self.connect()
-            state = self.run("get-state").stdout.decode(errors="replace").strip()
-        if state != "device":
-            raise RuntimeError(f"Dispositivo no disponible: {self.config.device} ({state})")
-        LOGGER.info("BlueStacks conectado por ADB: %s", self.config.device)
+        preferred = self.device if self._verified else self.config.device
+        if not self._available(preferred):
+            if self._verified or preferred != "127.0.0.1:5555":
+                raise RuntimeError(f"Dispositivo no disponible: {preferred}")
+            candidates = [port for port in bluestacks_ports(self.config.bluestacks_conf)
+                          if port != 5555 and self._available(f"127.0.0.1:{port}")]
+            self.device = preferred
+            if not candidates:
+                raise RuntimeError("Abre BlueStacks y habilita ADB en la instancia.")
+            if len(candidates) == 1:
+                port = candidates[0]
+            elif choose:
+                port = choose(candidates)
+                if port not in candidates:
+                    raise RuntimeError("Selección de instancia cancelada.")
+            else:
+                raise RuntimeError(f"Varias instancias activas. Usa --adb-port con uno de {candidates}")
+            self.device = f"127.0.0.1:{port}"
+        self._verified = True
+        LOGGER.info("BlueStacks conectado por ADB: %s", self.device)
 
     def decode_raw(self, data: bytes) -> np.ndarray:
         width, height = self.config.screen_width, self.config.screen_height

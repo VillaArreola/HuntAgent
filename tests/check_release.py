@@ -16,17 +16,24 @@ def check(package: Path) -> None:
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     if digest != Path(str(package) + ".sha256").read_text(encoding="ascii").split()[0]:
         raise RuntimeError("El SHA-256 no coincide")
-    with tempfile.TemporaryDirectory(prefix="hunt-release-") as temp:
-        root = Path(temp)
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    ocr = json.loads((assets / "ocr-windows.json").read_text())
+    ocr["licenses/NOTICE.txt"] = hashlib.sha256((assets / "ocr-notices.txt").read_bytes()).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="hunt release ") as temp:
+        root = Path(temp) / "Caza portable"
         with zipfile.ZipFile(package) as archive:
-            if sorted(archive.namelist()) != ["HuntAgent.exe", "LEEME.txt"] or archive.testzip():
+            files = ["HuntAgent.exe", "LEEME.txt"] + [f"tesseract/{name}" for name in ocr]
+            if sorted(archive.namelist()) != sorted(files) or archive.testzip():
                 raise RuntimeError("Contenido inesperado en el ZIP")
+            for name, expected_hash in ocr.items():
+                if hashlib.sha256(archive.read(f"tesseract/{name}")).hexdigest() != expected_hash:
+                    raise RuntimeError(f"Archivo OCR incorrecto: {name}")
             archive.extractall(root)
 
         exe = root / "HuntAgent.exe"
         contents = CArchiveReader(str(exe))
         names = {key.replace("\\", "/") for key in contents.toc}
-        manifest = json.loads((Path(__file__).resolve().parents[1] / "assets/templates.json").read_text())
+        manifest = json.loads((assets / "templates.json").read_text())
         expected = {"assets/templates.json"} | {f"assets/{name}.png" for name in manifest}
         actual = {key for key in names if key.lower().endswith((".csv", ".png", ".json", ".log"))}
         if actual != expected or any(
@@ -36,29 +43,36 @@ def check(package: Path) -> None:
             raise RuntimeError("El ejecutable contiene recursos inesperados o incompletos")
 
         def verify() -> None:
+            log_path = root / "logs/hunt_agent.log"
+            offset = log_path.stat().st_size if log_path.exists() else 0
             subprocess.run(
-                [str(exe), "--check-assets"], check=True, timeout=60, cwd=root,
+                [str(exe), "--check-assets"], check=True, timeout=60, cwd=temp,
                 creationflags=subprocess.CREATE_NO_WINDOW,
                 env={**os.environ, "PATH": os.path.join(os.environ["SystemRoot"], "System32"),
-                     "PYTHONHOME": "", "PYTHONPATH": ""},
+                     "PYTHONHOME": "", "PYTHONPATH": "", "TESSDATA_PREFIX": str(root / "invalid")},
             )
+            log = log_path.read_bytes()[offset:].decode("utf-8")
+            if f"OCR inglés verificado: {root / 'tesseract/tesseract.exe'}" not in log:
+                raise RuntimeError("El ejecutable no usó el OCR portable")
+            if "32 plantillas verificadas" not in log:
+                raise RuntimeError("La verificación de recursos no terminó")
 
         verify()
-        if "32 plantillas verificadas" not in (root / "logs/hunt_agent.log").read_text(encoding="utf-8"):
-            raise RuntimeError("La verificación de recursos no terminó")
         sentinels = {
             "perfiles_caza.json": b"{}", "registro_caza.csv": b"historial de prueba",
             "preferencias.json": b'{"automatic_captures": false}',
             "registro_errores.csv": b"errores de prueba",
+            "capturas_caza/manual/ejemplo.png": b"captura de prueba",
         }
         for name, data in sentinels.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_bytes(data)
         with zipfile.ZipFile(package) as archive:
             archive.extractall(root)
         verify()
         if any((root / name).read_bytes() != data for name, data in sentinels.items()):
             raise RuntimeError("Se modificaron datos locales durante la actualización")
-    print("ZIP correcto. 32 plantillas integradas, instalación limpia y actualización verificadas.")
+    print("ZIP correcto. OCR portable, 32 plantillas, instalación limpia y actualización verificadas.")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
 import json
 import re
 
@@ -15,12 +17,34 @@ from hunt_models import Match, ScreenState
 from hunt_process import configure_hidden_tesseract
 
 configure_hidden_tesseract()
+LOGGER = logging.getLogger("hunt_agent")
 
 class Vision:
     def __init__(self, config: HuntConfig):
         self.config = config
-        pytesseract.pytesseract.tesseract_cmd = str(config.tesseract_path)
         self.templates: dict[str, np.ndarray] = {}
+
+    def prepare_ocr(self) -> bool:
+        """Probar el motor y el modelo antes de autorizar una sesión."""
+        sample = np.full((96, 320), 255, dtype=np.uint8)
+        cv2.putText(sample, "12345", (20, 72), cv2.FONT_HERSHEY_SIMPLEX, 2, 0, 3, cv2.LINE_AA)
+        for path in (self.config.portable_ocr, self.config.tesseract_path):
+            data = path.parent / "tessdata"
+            if not path.is_file() or not (data / "eng.traineddata").is_file():
+                continue
+            pytesseract.pytesseract.tesseract_cmd = str(path)
+            os.environ["TESSDATA_PREFIX"] = str(data)
+            try:
+                text = pytesseract.image_to_string(sample, lang="eng", config="--psm 7", timeout=8)
+                if text.strip() != "12345":
+                    raise RuntimeError("No se pudo leer la muestra")
+            except (RuntimeError, OSError, pytesseract.TesseractNotFoundError) as exc:
+                LOGGER.warning("Fallo del OCR en %s: %s", path, exc)
+                continue
+            LOGGER.info("OCR inglés verificado: %s", path)
+            return True
+        LOGGER.error("OCR no disponible. Extrae la carpeta tesseract completa junto a HuntAgent.exe.")
+        return False
 
     def load(self) -> list[str]:
         """Comprueba cada plantilla del paquete antes de permitir una marcha."""
@@ -438,6 +462,20 @@ class Vision:
             or icon_score >= self.config.queue_indicator_threshold
         )
         return active, timer_score, icon_score
+
+    def kingdom_button_visible(self, image: np.ndarray) -> bool:
+        """Confirma el botón de regreso sin confundir una ventana con la ciudad."""
+        if self.map_visible(image):
+            return False
+        label = image[1874:1919, 8:180]
+        mask = cv2.inRange(label, (160, 185, 185), (255, 255, 255))
+        enlarged = cv2.resize(255 - mask, None, fx=2, fy=2)
+        crop = cv2.copyMakeBorder(enlarged, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255)
+        try:
+            text = pytesseract.image_to_string(crop, config="--psm 7", timeout=2)
+        except (RuntimeError, OSError):
+            return False
+        return text.strip().casefold() == "kingdom"
 
     def map_visible(self, image: np.ndarray) -> bool:
         # La mochila tambien aparece dentro de la ciudad, por lo que no puede

@@ -1,11 +1,13 @@
-Hunt Agent  |  Windows 10 y 11 de 64 bits
+Hunt Agent 1.2.0  |  Windows 10 y 11 de 64 bits
 
 1. Extrae el ZIP en una carpeta de usuario con permiso de escritura.
    No ejecutes la aplicación directamente desde el comprimido.
 2. Requisitos
-   BlueStacks 5 con ADB habilitado en 127.0.0.1:5555 y resolución 1080 × 1920.
+   BlueStacks 5 con ADB local habilitado y resolución 1080 × 1920.
    C:\Program Files\BlueStacks_nxt\HD-Adb.exe
-   Tesseract con el idioma inglés en C:\Program Files\Tesseract-OCR\tesseract.exe
+   Conserva la carpeta tesseract junto al EXE. Incluye el OCR inglés.
+   Hunt Agent prueba primero 5555. Si falla, lee los puertos de BlueStacks.
+   Si responden varias alternativas, elige el puerto de la cuenta correcta.
 3. Deja el juego en el mapa y abre HuntAgent.exe. El panel espera tu orden.
    Las plantillas están integradas. No necesitas Python ni carpetas de imágenes.
 4. Comprueba el nivel, los filtros, los golpes por baja y las lanzas por golpe.
@@ -15,6 +17,21 @@ Hunt Agent  |  Windows 10 y 11 de 64 bits
    equivale a meta por golpes. Escribe 0 para impedir teletransportes.
    Usa Detener seguro al terminar. No abras dos instancias a la vez.
 
+Radar y opciones de caza
+El radar usa toques directos. Si el nivel no se confirma, revisa la lupa.
+Ambas opciones son independientes y vienen desactivadas.
+  Variar clics y tiempos añade hasta 3 px por eje y 80 ms a la navegación.
+  Visitar ciudad en marcha permite una visita ocasional y un movimiento breve
+  dentro de la ciudad. Requiere el botón Kingdom en inglés. Puede retrasar
+  unos segundos la siguiente búsqueda si las tropas regresan durante la visita.
+Guarda el perfil para conservar tus preferencias.
+
+Estadísticas
+El presupuesto indica las lanzas y los stacks completos de 50,000 para la
+meta y lo que falta. Con meta 0 usa el límite de marchas. No resta inventario.
+Tiempo activo incluye las marchas y se pausa durante una intervención manual.
+Cada sesión empieza en cero. El tiempo restante se estima tras dos bajas.
+
 Datos locales
 En Límites y herramientas puedes desactivar o limpiar las capturas automáticas.
 Se conservan hasta 10 errores y 20 capturas de depuración. Las capturas
@@ -22,7 +39,10 @@ manuales se guardan aparte. El historial de errores conserva el texto.
 Los logs rotan en tres archivos de 5 MiB, contando el activo.
 
 Actualizaciones
-Cierra el programa y reemplaza HuntAgent.exe en la misma carpeta.
+Cierra el programa y extrae el nuevo ZIP completo en la misma carpeta.
 Conserva perfiles_caza.json, preferencias.json, registro_caza.csv y
 registro_errores.csv. Al migrar desde el proyecto anterior puedes copiar
 esos archivos a una carpeta nueva. No compartas tus datos con otros usuarios.
+
+Avisos de terceros en tesseract\licenses\NOTICE.txt
+This software is based in part on the work of the Independent JPEG Group.

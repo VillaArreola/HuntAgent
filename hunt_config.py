@@ -10,13 +10,15 @@ ROOT_DIR = (
     if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent
 )
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 # PyInstaller sitúa los recursos empaquetados junto al módulo, no al ejecutable.
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 HUNT_LOG_DIR = ROOT_DIR / "logs"
 ATTACKS_PER_MONSTER = {1: 1, 2: 1, 3: 1, 4: 2, 5: 3, 6: 3}
 SPEARS_PER_ATTACK = {3: 2190, 5: 5194}
 RADAR_LEVEL_X = (165, 261, 358, 454, 551, 647)
+# El control se ajusta a la marca al soltarlo. No desplazar el centro visual.
+RADAR_INPUT_X = (165, 271, 373, 469, 566, 657)
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,8 @@ class HuntConfig:
     preferences_path: Path = ROOT_DIR / "preferencias.json"
     adb_path: Path = Path(r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe")
     device: str = "127.0.0.1:5555"
+    bluestacks_conf: Path = Path(r"C:\ProgramData\BlueStacks_nxt\bluestacks.conf")
+    portable_ocr: Path = ROOT_DIR / "tesseract" / "tesseract.exe"
     tesseract_path: Path = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
     captures_dir: Path = ROOT_DIR / "capturas_caza"
     hunt_registry_path: Path = ROOT_DIR / "registro_caza.csv"
@@ -39,6 +43,8 @@ class HuntConfig:
     cavalry_catapults_only: bool = False
     teleport_from_bag: bool = False
     fast_mode: bool = False
+    randomize_actions: bool = False
+    visit_city: bool = False
     max_distance_km: int | None = None
     # Cero desactiva la meta diaria y conserva el comportamiento anterior.
     daily_monster_goal: int = 0

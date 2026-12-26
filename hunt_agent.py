@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import random
 from logging.handlers import RotatingFileHandler
 import sys
 import threading
@@ -20,19 +21,20 @@ import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
-import pytesseract
 
-from hunt_config import ATTACKS_PER_MONSTER, CONFIG, HUNT_LOG_DIR, RADAR_LEVEL_X, VERSION, HuntConfig
+from hunt_config import ATTACKS_PER_MONSTER, CONFIG, HUNT_LOG_DIR, RADAR_INPUT_X, VERSION, HuntConfig
 from hunt_captures import CaptureStore
 from hunt_adb import AdbController
 from hunt_errors import ErrorRegistry
 from hunt_models import LiveSettings, ScreenState, SearchOutcome
 from hunt_registry import HuntRegistry
 from hunt_settings import build_config
+from hunt_stats import SessionClock, clock_text
 from hunt_vision import Vision
 
 
@@ -59,6 +61,7 @@ class HuntAgent:
         self.registry = HuntRegistry(config.hunt_registry_path, ATTACKS_PER_MONSTER)
         self.registry_state = self.registry.empty_state()
         self._first_kill = 0.0
+        self.clock = SessionClock()
         self.mean_hunt_seconds = 0.0
         self.error_registry = ErrorRegistry(config.error_registry_path)
         self.distance_rejections = 0
@@ -137,7 +140,7 @@ class HuntAgent:
         self.daily_date = recorded.state.daily_date
         self.monsters_done += recorded.monster_completed
         if recorded.monster_completed:
-            now = time.perf_counter()
+            now = self.clock.seconds
             if self.monsters_done == 1:
                 self._first_kill = now
             else:
@@ -149,8 +152,7 @@ class HuntAgent:
         return self.hunts_done * self.config.spears_per_attack
 
     def check_assets(self) -> bool:
-        if not self.config.tesseract_path.exists():
-            LOGGER.error("No existe Tesseract: %s", self.config.tesseract_path)
+        if not self.vision.prepare_ocr():
             return False
         missing = self.vision.load()
         if missing:
@@ -212,6 +214,7 @@ class HuntAgent:
             LOGGER.error("%s; se detiene", reason)
             self.stop_requested = True
             return False
+        self.clock.pause()
         self.intervention_reason = reason
         self.intervention_requested = True
         self._intervention_action = ""
@@ -226,6 +229,7 @@ class HuntAgent:
         self.intervention_reason = ""
         if self.stop_requested:
             return False
+        self.clock.resume()
         if action == "back":
             LOGGER.info("Recuperacion manual: Android Back y nuevo intento")
             self.adb.back()
@@ -323,14 +327,27 @@ class HuntAgent:
 
     def tap(
         self, point: tuple[int, int], label: str, *, delay: float | None = None,
+        vary: bool = False,
     ) -> bool:
         if self.stop_requested:
             return False
         if not self.live:
             LOGGER.info("DRY-RUN: se omite %s en %s", label, point)
             return False
+        pause = self.config.action_delay if delay is None else delay
+        # Solo las acciones de navegación marcadas explícitamente admiten variación.
+        if vary and self.config.randomize_actions:
+            x, y = point
+            point = (
+                random.randint(max(0, x - 3), min(self.config.screen_width - 1, x + 3)),
+                random.randint(max(0, y - 3), min(self.config.screen_height - 1, y + 3)),
+            )
+            extra_ms = random.randint(0, 80)
+            pause += extra_ms / 1000
+            if self.debug:
+                LOGGER.info("Variación | %s | toque %s | pausa adicional %d ms", label, point, extra_ms)
         self.adb.tap(point)
-        if self.wait(self.config.action_delay if delay is None else delay):
+        if self.wait(pause):
             self.stop_requested = True
             return False
         return True
@@ -338,9 +355,11 @@ class HuntAgent:
     def tap_transition(
         self, point: tuple[int, int], action: str, label: str,
         expected: tuple[ScreenState, ...], *, retry_point: bool = False,
+        vary: bool = False,
     ) -> tuple[np.ndarray, ScreenState] | None:
         quick = self.config.fast_mode
         target = expected[0]
+        pause = None
         if quick:
             history = self._transition_history.setdefault(target, deque(maxlen=20))
             # Al abrir la ficha el juego aún muestra el mapa a los 250 ms.
@@ -352,9 +371,7 @@ class HuntAgent:
             misses = history.count(False) / max(1, len(history))
             adjustment = min(0.25, misses * 0.4) - (0.04 if len(history) >= 5 else 0)
             pause = max(0.08, base + adjustment + self.config.action_delay - CONFIG.action_delay)
-            if not self.tap(point, action, delay=pause):
-                return None
-        elif not self.tap(point, action):
+        if not self.tap(point, action, delay=pause, vary=vary):
             return None
         attempts = 3 if retry_point else self.config.fast_state_retries
         if quick and self.adb.raw_enabled:
@@ -452,16 +469,18 @@ class HuntAgent:
         self._search_started = time.perf_counter()
         panel = self.tap_transition(
             self.config.search_icon_point, "abrir lupa", "panel_busqueda",
-            (ScreenState.SEARCH,),
+            (ScreenState.SEARCH,), vary=True,
         )
         return panel is not None and self.select_radar_level(panel[0])
 
     def select_radar_level(self, image: np.ndarray) -> bool:
         """Comprueba el panel que ya se capturó. Sólo toca si hay que corregir."""
         target = self.config.monster_level
-        destination = (RADAR_LEVEL_X[target - 1], 1750)
+        target_x = RADAR_INPUT_X[target - 1]
         for recovery in range(self.config.max_intervention_retries + 1):
-            tab_tapped = level_tapped = dragged = False
+            tab_tapped = False
+            level_taps = 0
+            next_tap = 0
             for attempt in range(7):
                 if self.stop_requested:
                     return False
@@ -473,16 +492,14 @@ class HuntAgent:
                     if not self.tap((125, 1505), "seleccionar Monstruo"):
                         return False
                     tab_tapped = True
-                elif selection and selection[0] and selection[1] is not None and not level_tapped:
-                    if not self.tap(destination, f"seleccionar Lv{target}"):
-                        return False
-                    level_tapped = True
                 elif (selection and selection[0] and selection[1] is not None
-                      and level_tapped and not dragged and attempt >= 3):
-                    origin = (RADAR_LEVEL_X[selection[1] - 1], 1750)
-                    if not self.swipe(origin, destination, 300, "ajustar barra de nivel"):
+                      and level_taps < 2 and attempt >= next_tap):
+                    # Dejar que se asiente la barra antes de corregir hacia la marca.
+                    offset = 0 if level_taps == 0 else (10 if selection[1] < target else -10)
+                    if not self.tap((target_x + offset, 1750), f"seleccionar Lv{target}"):
                         return False
-                    dragged = True
+                    level_taps += 1
+                    next_tap = attempt + 3
                 elif self.wait(0.12):
                     return False
                 image = self.capture("verificar_radar")
@@ -502,6 +519,7 @@ class HuntAgent:
         result = self.tap_transition(
             self.config.search_button_point, "Search", "monstruo_centrado",
             (ScreenState.MAP,) if self.config.fast_mode else (ScreenState.MAP, ScreenState.MARCHING),
+            vary=True,
         )
         if result is None:
             return None
@@ -547,7 +565,7 @@ class HuntAgent:
             result = self.tap_transition(
                 point, f"monstruo centrado intento {point_attempt}",
                 f"informacion_monstruo_punto_{point_attempt}",
-                (ScreenState.MONSTER_INFO,), retry_point=True,
+                (ScreenState.MONSTER_INFO,), retry_point=True, vary=True,
             )
             if result is not None:
                 return result[0]
@@ -871,17 +889,32 @@ class HuntAgent:
             ) is None:
                 return False
 
-        if not self.tap(self.config.go_home_point, "Go Home para refrescar"):
+        return self.city_round_trip()
+
+    def city_round_trip(self, *, visit: bool = False) -> bool:
+        """Comparte la navegación con el refresco, sin alterar sus límites."""
+        if not self.tap(self.config.go_home_point, "Go Home", vary=True):
             return False
-        if self.require_map_visibility(
+        inside = self.require_map_visibility(
             False,
             "refresco_dentro_ciudad",
             attempts=self.config.fast_state_retries * 2,
             confirmations=2,
-        ) is None:
+        )
+        if inside is None:
             return False
 
-        if not self.tap(self.config.go_home_point, "salir de la ciudad al mapa"):
+        if visit:
+            if not self.confirm_city(inside):
+                return False
+            if random.choice((True, False)):
+                end = (540 + random.choice((-80, 80)), 320)
+                if not self.swipe((540, 320), end, 420, "desplazar vista de la ciudad"):
+                    return False
+                if not self.confirm_city(self.capture("ciudad_tras_movimiento")):
+                    return False
+
+        if not self.tap(self.config.go_home_point, "salir de la ciudad al mapa", vary=True):
             return False
         if self.require_map_visibility(
             True,
@@ -889,10 +922,19 @@ class HuntAgent:
             attempts=self.config.fast_state_retries * 2,
         ) is None:
             return False
-        LOGGER.info("Refresco de ciudad completado; se vuelve a comprobar la marcha")
+        LOGGER.info("De vuelta en el mapa. Comprobando la marcha.")
         return True
 
-    def wait_for_hunt_queue(self) -> bool:
+    def confirm_city(self, image: np.ndarray) -> bool:
+        if self.vision.kingdom_button_visible(image):
+            return True
+        reason = "No se confirmó Kingdom. Revisa la ciudad antes de continuar."
+        LOGGER.error(reason)
+        self.save_error(image, "ciudad_sin_kingdom", reason)
+        self.stop_requested = True
+        return False
+
+    def wait_for_hunt_queue(self, *, own_march: bool = False) -> bool:
         """Espera el regreso de las tropas antes de iniciar otra busqueda."""
         started = time.perf_counter()
         clear_reads = 0
@@ -901,6 +943,8 @@ class HuntAgent:
         non_map_since: float | None = None
         refreshes = 0
         next_refresh = self.config.queue_refresh_after
+        # Una sola decisión por marcha propia. Nunca se prolonga una espera para visitar.
+        visit_pending = own_march and self.config.visit_city and random.randrange(4) == 0
         LOGGER.info(
             "Esperando que termine la marcha de caza (maximo %.0f s)",
             self.config.max_queue_wait,
@@ -993,6 +1037,16 @@ class HuntAgent:
                 self.stop_requested = True
                 return False
 
+            if visit_pending and elapsed >= self.config.queue_start_grace:
+                visit_pending = False
+                if (active and elapsed < 15 and elapsed + 10 < min(next_refresh, self.config.max_queue_wait)
+                        and self.vision.find(image, "go_home_label", (0, 1780, 210, 1920), 0.90)):
+                    LOGGER.info("Visita a la ciudad durante la marcha activa")
+                    if not self.city_round_trip(visit=True):
+                        return False
+                    clear_reads = 0
+                    continue
+
             if self.wait(self.config.queue_poll_interval):
                 self.stop_requested = True
                 return False
@@ -1034,7 +1088,7 @@ class HuntAgent:
             threshold=0.70,
         )
         bag_point = bag.center if bag else self.config.items_bag_point
-        if not self.tap(bag_point, "mochila de Items"):
+        if not self.tap(bag_point, "mochila de Items", vary=True):
             return False
         items_screen = self.require_state(
             (ScreenState.ITEMS_STORE, ScreenState.ITEMS_INVENTORY),
@@ -1054,7 +1108,7 @@ class HuntAgent:
                 threshold=0.55,
             )
             items_point = items_tab.center if items_tab else self.config.items_tab_point
-            if not self.tap(items_point, "pestana Items"):
+            if not self.tap(items_point, "pestana Items", vary=True):
                 return False
             inventory = self.require_state(
                 ScreenState.ITEMS_INVENTORY,
@@ -1287,14 +1341,18 @@ class HuntAgent:
             )
             return 0
 
-        if not self.config.fast_mode:
-            return self._hunt_loop()
-        self.adb.start_taps()
+        self.clock.resume()
         try:
+            if not self.config.fast_mode:
+                return self._hunt_loop()
+            self.adb.start_taps()
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="nombre") as ocr:
                 return self._hunt_loop(ocr)
         finally:
-            self.adb.close()
+            self.clock.pause()
+            LOGGER.info("Tiempo activo de caza: %s", clock_text(self.clock.seconds))
+            if self.config.fast_mode:
+                self.adb.close()
 
     def _hunt_loop(self, ocr: ThreadPoolExecutor | None = None) -> int:
         LOGGER.info("Modo de sesión: %s", "Rápido" if self.config.fast_mode else "Clásico")
@@ -1372,7 +1430,7 @@ class HuntAgent:
                 if (
                     self.hunts_done < self.config.max_hunts
                     and not self.daily_goal_reached
-                    and not self.wait_for_hunt_queue()
+                    and not self.wait_for_hunt_queue(own_march=True)
                 ):
                     break
             elif not self.random_teleport(info):
@@ -1435,6 +1493,7 @@ def configure_logging() -> None:
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Agente seguro para cazar monstruos")
     parser.add_argument("--version", action="version", version=f"Hunt Agent {VERSION}")
+    parser.add_argument("--adb-port", type=int, help="puerto ADB de la instancia local")
     parser.add_argument("--no-captures", action="store_true",
                         help="desactivar capturas automáticas, incluso con --debug")
     mode = parser.add_mutually_exclusive_group()
@@ -1445,6 +1504,10 @@ def create_parser() -> argparse.ArgumentParser:
         help="comparar N capturas PNG y RAW sin enviar toques",
     )
     parser.add_argument("--fast", action="store_true", help="usar captura RAW y ataques rápidos")
+    parser.add_argument("--randomize-actions", action="store_true",
+                        help="variar toques de navegación hasta 3 px por eje y añadir hasta 80 ms")
+    parser.add_argument("--visit-city", action="store_true",
+                        help="visitar ocasionalmente la ciudad durante las marchas propias")
     parser.add_argument("--analyze", type=Path, help="analizar una captura sin usar ADB")
     parser.add_argument("--check-assets", action="store_true", help="validar referencias y salir")
     parser.add_argument("--max-hunts", type=int, default=CONFIG.max_hunts)
@@ -1566,12 +1629,16 @@ def analyze_file(agent: HuntAgent, path: Path) -> int:
 def main() -> int:
     args = create_parser().parse_args()
     configure_logging()
+    if args.adb_port is not None and not 1 <= args.adb_port <= 65535:
+        LOGGER.error("Puerto ADB inválido")
+        return 2
     if args.benchmark_captures is not None:
         if args.benchmark_captures < 1 or args.analyze or args.check_assets:
             LOGGER.error("Usa --benchmark-captures con un número positivo como única operación")
             return 2
         try:
-            AdbController(CONFIG).benchmark_captures(args.benchmark_captures)
+            cfg = replace(CONFIG, device=f"127.0.0.1:{args.adb_port}") if args.adb_port else CONFIG
+            AdbController(cfg).benchmark_captures(args.benchmark_captures)
         except (RuntimeError, OSError) as exc:
             LOGGER.error("No se completó la medición: %s", exc)
             return 2
@@ -1621,6 +1688,8 @@ def main() -> int:
             cavalry_catapults_only=args.cavalry_catapults_only,
             teleport_from_bag=args.teleport_from_bag,
             fast_mode=args.fast,
+            randomize_actions=args.randomize_actions,
+            visit_city=args.visit_city,
             hits_per_monster=args.hits_per_monster,
             spear_cost=args.spear_cost,
         )
@@ -1636,12 +1705,13 @@ def main() -> int:
             cavalry_catapults_only=args.cavalry_catapults_only,
             teleport_from_bag=args.teleport_from_bag,
             fast_mode=args.fast,
+            randomize_actions=args.randomize_actions,
+            visit_city=args.visit_city,
             hits_per_monster=args.hits_per_monster,
             spear_cost=args.spear_cost,
         )
 
     config = build_config(args, settings)
-    pytesseract.pytesseract.tesseract_cmd = str(config.tesseract_path)
     agent = HuntAgent(config, live=args.live, debug=args.debug)
     if not agent.check_assets():
         return 2
@@ -1649,7 +1719,11 @@ def main() -> int:
         return 0
     if args.analyze is not None:
         return analyze_file(agent, args.analyze)
-    return agent.run()
+    try:
+        return agent.run()
+    except (RuntimeError, OSError) as exc:
+        LOGGER.error("No se pudo ejecutar la sesión: %s", exc)
+        return 2
 
 
 if __name__ == "__main__":

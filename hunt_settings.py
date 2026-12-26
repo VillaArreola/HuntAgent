@@ -37,11 +37,14 @@ def build_config(
         teleports = auto_teleports(goal, settings.hits_per_monster or ATTACKS_PER_MONSTER[settings.monster_level])
     return replace(
         CONFIG,
+        device=f"127.0.0.1:{args.adb_port}" if getattr(args, "adb_port", None) else CONFIG.device,
         monster_level=settings.monster_level,
         catapults_only=settings.catapults_only,
         cavalry_catapults_only=settings.cavalry_catapults_only,
         teleport_from_bag=settings.teleport_from_bag,
         fast_mode=settings.fast_mode,
+        randomize_actions=settings.randomize_actions,
+        visit_city=settings.visit_city,
         automatic_captures=not getattr(args, "no_captures", False) and captures_enabled(CONFIG.preferences_path),
         hits_per_monster=settings.hits_per_monster,
         spear_cost=settings.spear_cost,

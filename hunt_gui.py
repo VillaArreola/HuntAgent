@@ -14,7 +14,6 @@ from datetime import datetime
 from typing import Protocol
 
 import cv2
-import pytesseract
 
 from hunt_adb import AdbController
 from hunt_config import ATTACKS_PER_MONSTER, CONFIG, SPEARS_PER_ATTACK, VERSION, HuntConfig
@@ -23,6 +22,7 @@ from hunt_errors import ErrorRegistry
 from hunt_models import LiveSettings
 from hunt_profiles import HuntProfileStore
 from hunt_registry import RegistryState
+from hunt_stats import SessionClock, clock_text, spear_budget
 from hunt_settings import DAILY_GOAL_RUN_LIMIT, auto_teleports, build_config, effective_run_limits
 
 LOGGER = logging.getLogger("hunt_agent")
@@ -35,6 +35,7 @@ def elapsed_text(seconds: float) -> str:
 
 
 class AgentProtocol(Protocol):
+    clock: SessionClock
     config: HuntConfig
     adb: AdbController
     stop_requested: bool
@@ -138,6 +139,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     )
     teleport_from_bag_var = tk.BooleanVar(value=args.teleport_from_bag)
     fast_var = tk.BooleanVar(value=args.fast)
+    randomize_var = tk.BooleanVar(value=args.randomize_actions)
+    visit_city_var = tk.BooleanVar(value=args.visit_city)
     initial_distance = (
         "Sin filtro"
         if not args.max_distance_km
@@ -172,6 +175,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     cap_hint = tk.StringVar()
     goal_caption = tk.StringVar()
     remaining_var = tk.StringVar()
+    active_time = tk.StringVar(value="00:00:00")
+    budget_title = tk.StringVar()
+    budget_values = [tk.StringVar(value="—") for _ in range(4)]
     progress = tk.DoubleVar(value=0)
     for key in ("promedio", "lanzas", "lanzas_hoy", "lanzas_total"):
         counter_vars[key] = tk.StringVar(value="—")
@@ -260,6 +266,10 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     for title, value in (("Rápido", True), ("Clásico", False)):
         ttk.Radiobutton(modes, text=title, variable=fast_var, value=value).pack(side="left", padx=(0, 12))
     ttk.Checkbutton(modes, text="RTP desde bolsa", variable=teleport_from_bag_var).pack(side="right")
+    variation = block(setup)
+    variation.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(5, 0))
+    ttk.Checkbutton(variation, text="Variar clics y tiempos", variable=randomize_var).pack(side="left")
+    ttk.Checkbutton(variation, text="Visitar ciudad en marcha", variable=visit_city_var).pack(side="right")
 
     max_hunts_input = number(limits, max_hunts_var, 1)
     max_searches_input = number(limits, max_searches_var, 1)
@@ -321,12 +331,28 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     update_size()
     tabs.bind("<<NotebookTabChanged>>", lambda _event: update_size())
 
-    label(right, var=goal_caption, color=mint, face=bold).pack(anchor="w")
+    goal_header = block(right)
+    goal_header.pack(fill="x")
+    label(goal_header, var=goal_caption, color=mint, face=bold).pack(side="left")
+    label(goal_header, var=active_time, color=mint, face=("Consolas", -17, "bold")).pack(side="right")
+    label(goal_header, "Tiempo activo", color=muted).pack(side="right", padx=8)
     summary = block(right)
     summary.pack(fill="x")
     label(summary, var=counter_vars["meta_diaria"], face=("Segoe UI Semibold", -29)).pack(side="left")
     label(summary, var=remaining_var, color=muted).pack(side="right")
-    ttk.Progressbar(right, variable=progress, maximum=100).pack(fill="x", pady=(5, 10))
+    ttk.Progressbar(right, variable=progress, maximum=100).pack(fill="x", pady=(3, 6))
+    budget_table = block(right, field, 8, 3)
+    budget_table.pack(fill="x", pady=(0, 5))
+    budget_table.columnconfigure(1, weight=1)
+    for col, title in enumerate(("Presupuesto", "Lanzas", "Stacks de 50K")):
+        label(budget_table, title, color=muted, face=("Segoe UI", -13)).grid(
+            row=0, column=col, sticky="w" if col == 0 else "e", padx=(12 if col else 0, 0))
+    label(budget_table, var=budget_title).grid(row=1, column=0, sticky="w")
+    label(budget_table, "Pendiente").grid(row=2, column=0, sticky="w")
+    for index, variable in enumerate(budget_values):
+        label(budget_table, var=variable, color=gold if index >= 2 else ink,
+              face=("Consolas", -15, "bold")).grid(
+            row=1 + index // 2, column=1 + index % 2, sticky="e", padx=(12, 0))
     stats = block(right)
     stats.pack(fill="both", expand=True)
     for col in range(3):
@@ -383,6 +409,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         cavalry_catapults_only=target_var.get() == "cavalry_catapults",
         teleport_from_bag=teleport_from_bag_var.get(),
         fast_mode=fast_var.get(),
+        randomize_actions=randomize_var.get(),
+        visit_city=visit_city_var.get(),
     )
     preview_agent = agent_factory(
         build_config(args, preview_settings),
@@ -414,7 +442,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     active_settings_signature: tuple[object, ...] | None = None
     intervention_seen = False
 
-    def display_goal(current: AgentProtocol, level: int, goal: int) -> None:
+    def display_goal(current: AgentProtocol, level: int, goal: int, hits: int,
+                     cost: int, limit: int, sent: int) -> None:
         state = current.registry_state
         today = datetime.now().astimezone().date().isoformat() == state.daily_date
         count = state.daily_monsters_by_level[level] if today else 0
@@ -424,16 +453,27 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         remaining = max(0, goal - count)
         hint = "Sin meta" if not goal else "Meta cumplida" if not remaining else f"Faltan {remaining}"
         if remaining and current.config.monster_level == level and current.mean_hunt_seconds:
-            hint += "  ·  ~" + elapsed_text(remaining * current.mean_hunt_seconds)
+            hint += "  ·  Restan ~" + elapsed_text(remaining * current.mean_hunt_seconds)
         remaining_var.set(hint)
+        budget_title.set("Meta completa" if goal else "Tope de marchas")
+        budget = spear_budget(goal, hits, cost, count, state.partials.get(level), limit, sent)
+        amounts = (budget.total, budget.stacks(budget.total), budget.remaining,
+                   budget.stacks(budget.remaining)) if budget else (None,) * 4
+        for variable, amount in zip(budget_values, amounts):
+            variable.set(f"{amount:,}" if amount is not None else "—")
         counter_vars["lanzas_hoy"].set(f"{state.daily_spears:,}" if today else "0")
         counter_vars["lanzas_total"].set(f"{state.total_spears:,}")
 
     def refresh_limits(*_args: object) -> None:
         try:
-            goal = max(0, int(daily_goal_var.get()))
-            hits = max(1, int(hits_var.get()))
+            goal = int(daily_goal_var.get())
+            hits = int(hits_var.get())
+            cost = int(cost_var.get())
+            limit = 0 if goal else int(max_hunts_var.get())
         except ValueError:
+            if worker is None:
+                for variable in budget_values:
+                    variable.set("—")
             return
         auto = auto_teleports(goal, hits)
         if max_teleports_var.get().strip().lower() == "auto":
@@ -441,7 +481,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         else:
             cap_hint.set(f"Tope manual de RTP. Escribe Auto para usar {auto:,} por sesión.")
         if worker is None:
-            display_goal(agent or preview_agent, level_var.get(), goal)
+            display_goal(agent or preview_agent, level_var.get(), goal, hits, cost, limit, 0)
 
     def change_level(*_args: object) -> None:
         level = level_var.get()
@@ -458,6 +498,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             cavalry_catapults_only=target_var.get() == "cavalry_catapults",
             teleport_from_bag=teleport_from_bag_var.get(),
             fast_mode=fast_var.get(),
+            randomize_actions=randomize_var.get(),
+            visit_city=visit_city_var.get(),
             hits_per_monster=int(hits_var.get()) if hits_var.get().isdecimal() else None,
             spear_cost=int(cost_var.get()) if cost_var.get().isdecimal() else None,
         )
@@ -473,6 +515,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             target_var.get(),
             teleport_from_bag_var.get(),
             fast_var.get(),
+            randomize_var.get(),
+            visit_city_var.get(),
             hits_var.get(), cost_var.get(),
             distance_var.get(),
             None if goal_active else max_hunts_var.get().strip(),
@@ -495,6 +539,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             "monster_level": level_var.get(),
             "target_mode": target_var.get(),
             "teleport_from_bag": teleport_from_bag_var.get(),
+            "randomize_actions": randomize_var.get(),
+            "visit_city": visit_city_var.get(),
             "distance": distance_var.get(),
             "max_hunts": max_hunts_var.get().strip(),
             "max_teleports": max_teleports_var.get().strip(),
@@ -524,6 +570,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             cost_var.set(str(values.get("spear_cost", SPEARS_PER_ATTACK.get(level, 0))))
             target_var.set(str(values["target_mode"]))
             teleport_from_bag_var.set(bool(values["teleport_from_bag"]))
+            randomize_var.set(values.get("randomize_actions", False))
+            visit_city_var.set(values.get("visit_city", False))
             distance_var.set(str(values["distance"]))
             max_hunts_var.set(str(values["max_hunts"]))
             max_teleports_var.set(str(values["max_teleports"]))
@@ -595,16 +643,34 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             return None
         return parsed
 
+    def choose_port(ports: list[int]) -> int | None:
+        answer: queue.Queue[int | None] = queue.Queue()
+
+        def ask() -> None:
+            if closing or (worker is not None and stop_from_panel):
+                answer.put(None)
+                return
+            selected = simpledialog.askinteger(
+                "Elegir instancia", "Puerto ADB de BlueStacks (" + ", ".join(map(str, ports)) + ")",
+                parent=root, minvalue=1, maxvalue=65535)
+            answer.put(selected)
+
+        root.after(0, ask)
+        return answer.get()
+
     def worker_task(current_agent: AgentProtocol) -> None:
         nonlocal worker_result
         result = 2
+        connected = False
         try:
-            current_agent.adb.verify()
-            connection_results.put((True, current_agent.config.device))
+            current_agent.adb.verify(choose_port)
+            connected = True
+            connection_results.put((True, current_agent.adb.device))
             if current_agent.check_assets():
                 result = current_agent.run(adb_verified=True)
-        except Exception:
-            connection_results.put((False, "Revisa BlueStacks y la ruta de HD-Adb.exe"))
+        except Exception as exc:
+            if not connected:
+                connection_results.put((False, str(exc)))
             LOGGER.exception("Error inesperado en el agente")
             current_agent.record_runtime_error(
                 "error_inesperado",
@@ -615,9 +681,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     def connection_task(config: HuntConfig) -> None:
         controller = AdbController(config)
         try:
-            controller.connect()
-            controller.verify()
-            connection_results.put((True, config.device))
+            controller.verify(choose_port)
+            connection_results.put((True, controller.device))
         except Exception as exc:
             LOGGER.exception("No se pudo conectar BlueStacks")
             connection_results.put((False, str(exc)))
@@ -625,7 +690,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     def diagnostic_task(config: HuntConfig) -> None:
         try:
             controller = AdbController(config)
-            controller.verify()
+            controller.verify(choose_port)
+            connection_results.put((True, controller.device))
             image = controller.capture()
             capture_dir = config.captures_dir / "manual"
             capture_dir.mkdir(parents=True, exist_ok=True)
@@ -777,7 +843,6 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             daily_goal=daily_goal,
             max_searches=max_searches,
         )
-        pytesseract.pytesseract.tesseract_cmd = str(config.tesseract_path)
         config = replace(config, automatic_captures=auto_var.get())
         agent = agent_factory(config, live=True, debug=args.debug)
         agent.interactive_recovery = True
@@ -870,6 +935,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             )
             return
         agent = None
+        active_time.set("00:00:00")
         preview_agent.load_hunt_registry()
         for value in counter_vars.values():
             value.set("0")
@@ -916,6 +982,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         diagnostic_button.configure(state="normal")
         continue_button.configure(state="disabled")
         recover_button.configure(state="disabled")
+        if settings_signature() != active_settings_signature:
+            refresh_limits()
         active_settings_signature = None
         if stop_from_panel:
             status_var.set("Detenido de forma segura")
@@ -979,6 +1047,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
                 diagnostic_button.configure(state="normal")
 
         if agent is not None:
+            active_time.set(clock_text(agent.clock.seconds))
             counter_vars["ataques_sesion"].set(str(agent.hunts_done))
             counter_vars["monstruos_sesion"].set(str(agent.monsters_done))
             counter_vars["ataques_historicos"].set(str(agent.historical_hunts))
@@ -996,7 +1065,10 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
                 f"{agent.session_spears:,}" if agent.config.spears_per_attack else "—"
             )
             if worker is not None:
-                display_goal(agent, agent.config.monster_level, agent.config.daily_monster_goal)
+                cfg = agent.config
+                display_goal(agent, cfg.monster_level, cfg.daily_monster_goal,
+                             cfg.attacks_per_monster, cfg.spears_per_attack,
+                             cfg.max_hunts, agent.hunts_done)
             if agent.intervention_requested:
                 status_var.set(
                     "ATENCION: " + (agent.intervention_reason or "revisa BlueStacks")
@@ -1033,6 +1105,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         target_var,
         teleport_from_bag_var,
         fast_var,
+        randomize_var,
+        visit_city_var,
         hits_var,
         cost_var,
         distance_var,
@@ -1044,7 +1118,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         variable.trace_add("write", update_restart_state)
     daily_goal_var.trace_add("write", update_limit_input_states)
     level_var.trace_add("write", change_level)
-    for variable in (hits_var, max_teleports_var, daily_goal_var):
+    for variable in (hits_var, cost_var, max_hunts_var, max_teleports_var, daily_goal_var):
         variable.trace_add("write", refresh_limits)
     update_limit_input_states()
     refresh_limits()
