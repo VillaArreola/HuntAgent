@@ -15,10 +15,13 @@ class HuntProfileTests(unittest.TestCase):
             store = HuntProfileStore(Path(directory) / "perfiles.json")
             self.assertTrue(store.save("anterior", values))
             for clicks, visits in ((False, True), (True, False), (True, True)):
-                updated = dict(values, randomize_actions=clicks, visit_city=visits)
+                updated = dict(values, randomize_actions=clicks, visit_city=visits,
+                               vary_formation=not clicks, pan_map=not visits)
                 self.assertTrue(store.save("nuevo", updated))
                 self.assertEqual(store.load()["nuevo"], dict(updated, teleport_from_bag=False))
             self.assertFalse(store.save("inválido", dict(values, visit_city="false")))
+            self.assertFalse(store.save("inválido", dict(values, pan_map=1)))
+            self.assertFalse(store.save("inválido", dict(values, vary_formation="sí")))
             self.assertFalse(store.load()["anterior"].get("randomize_actions", False))
 
     def test_save_load_and_delete_profile(self) -> None:

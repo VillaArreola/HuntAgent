@@ -10,7 +10,7 @@ ROOT_DIR = (
     if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent
 )
-VERSION = "1.2.0"
+VERSION = "1.3.2"
 # PyInstaller sitúa los recursos empaquetados junto al módulo, no al ejecutable.
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 HUNT_LOG_DIR = ROOT_DIR / "logs"
@@ -44,7 +44,9 @@ class HuntConfig:
     teleport_from_bag: bool = False
     fast_mode: bool = False
     randomize_actions: bool = False
+    vary_formation: bool = False
     visit_city: bool = False
+    pan_map: bool = False
     max_distance_km: int | None = None
     # Cero desactiva la meta diaria y conserva el comportamiento anterior.
     daily_monster_goal: int = 0

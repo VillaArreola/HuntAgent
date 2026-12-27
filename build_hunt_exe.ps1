@@ -17,6 +17,13 @@ try {
     $files = [ordered]@{
         'HuntAgent.exe' = "$PSScriptRoot\HuntAgent.exe"
         'LEEME.txt' = "$PSScriptRoot\LEEME.txt"
+        'README.md' = "$PSScriptRoot\README.md"
+        'docs/hunt-agent.png' = "$PSScriptRoot\docs\hunt-agent.png"
+        'docs/hunt-agent-en.png' = "$PSScriptRoot\docs\hunt-agent-en.png"
+        'docs/almacenamiento.png' = "$PSScriptRoot\docs\almacenamiento.png"
+        'assets/Display_resolution.png' = "$PSScriptRoot\assets\Display_resolution.png"
+        'assets/Phone_setting.png' = "$PSScriptRoot\assets\Phone_setting.png"
+        'assets/ADB_setting.png' = "$PSScriptRoot\assets\ADB_setting.png"
         'tesseract/licenses/NOTICE.txt' = "$PSScriptRoot\assets\ocr-notices.txt"
     }
     foreach ($entry in $ocr.PSObject.Properties) {

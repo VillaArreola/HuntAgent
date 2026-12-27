@@ -52,4 +52,6 @@ class LiveSettings:
     hits_per_monster: int | None = None
     spear_cost: int | None = None
     randomize_actions: bool = False
+    vary_formation: bool = False
     visit_city: bool = False
+    pan_map: bool = False

@@ -16,6 +16,7 @@ capturas_caza/
 *.png
 !assets/*.png
 !docs/hunt-agent.png
+!docs/hunt-agent-en.png
 !docs/almacenamiento.png
 logs/
 *.log

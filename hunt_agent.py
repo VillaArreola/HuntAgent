@@ -77,8 +77,34 @@ class HuntAgent:
         self._capture_seconds = 0.0
         self._attack_seconds = 0.0
         self._search_started = 0.0
+        self._vary_target: ScreenState | None = None
+        self._variations = tuple(name for name, enabled in (
+            ("tap", config.randomize_actions),
+            ("formation", config.vary_formation),
+            ("city", config.visit_city),
+            ("map", config.pan_map),
+        ) if enabled)
+        self._next_variation_at = random.randint(3, 10) if live and self._variations else None
+        self._pending_variation: str | None = None
         self._radar_ready = 0.0
         self._transition_history: dict[ScreenState, deque[bool]] = {}
+
+    def _after_confirmed_march(self) -> None:
+        """Un único intervalo para todas las opciones, sin acumular acciones."""
+        self._pending_variation = None
+        if self.hunts_done != self._next_variation_at:
+            return
+        self._pending_variation = random.choice(self._variations)
+        self._next_variation_at = self.hunts_done + random.randint(3, 10)
+        if self.debug:
+            LOGGER.info("Marcha %d | opción: %s | próxima selección tras la marcha %d",
+                        self.hunts_done, self._pending_variation, self._next_variation_at)
+
+    def _take_variation(self, *eligible: str) -> str | None:
+        if self._pending_variation not in eligible:
+            return None
+        selected, self._pending_variation = self._pending_variation, None
+        return selected
 
     @property
     def mean_attack_seconds(self) -> float:
@@ -342,10 +368,8 @@ class HuntAgent:
                 random.randint(max(0, x - 3), min(self.config.screen_width - 1, x + 3)),
                 random.randint(max(0, y - 3), min(self.config.screen_height - 1, y + 3)),
             )
-            extra_ms = random.randint(0, 80)
-            pause += extra_ms / 1000
             if self.debug:
-                LOGGER.info("Variación | %s | toque %s | pausa adicional %d ms", label, point, extra_ms)
+                LOGGER.info("Variación | %s | toque %s", label, point)
         self.adb.tap(point)
         if self.wait(pause):
             self.stop_requested = True
@@ -355,11 +379,11 @@ class HuntAgent:
     def tap_transition(
         self, point: tuple[int, int], action: str, label: str,
         expected: tuple[ScreenState, ...], *, retry_point: bool = False,
-        vary: bool = False,
+        extra_delay: float = 0.0,
     ) -> tuple[np.ndarray, ScreenState] | None:
         quick = self.config.fast_mode
         target = expected[0]
-        pause = None
+        pause = self.config.action_delay
         if quick:
             history = self._transition_history.setdefault(target, deque(maxlen=20))
             # Al abrir la ficha el juego aún muestra el mapa a los 250 ms.
@@ -371,7 +395,10 @@ class HuntAgent:
             misses = history.count(False) / max(1, len(history))
             adjustment = min(0.25, misses * 0.4) - (0.04 if len(history) >= 5 else 0)
             pause = max(0.08, base + adjustment + self.config.action_delay - CONFIG.action_delay)
-        if not self.tap(point, action, delay=pause, vary=vary):
+        vary = target is self._vary_target
+        if vary:
+            self._vary_target = None
+        if not self.tap(point, action, delay=pause + extra_delay, vary=vary):
             return None
         attempts = 3 if retry_point else self.config.fast_state_retries
         if quick and self.adb.raw_enabled:
@@ -467,9 +494,13 @@ class HuntAgent:
             if self.require_state(ScreenState.MAP, "mapa_cola_libre") is None:
                 return False
         self._search_started = time.perf_counter()
+        # A lo sumo un toque distinto por búsqueda, nunca durante una confirmación.
+        self._vary_target = None
+        if self._take_variation("tap"):
+            self._vary_target = random.choice((ScreenState.SEARCH, ScreenState.MAP, ScreenState.MONSTER_INFO))
         panel = self.tap_transition(
             self.config.search_icon_point, "abrir lupa", "panel_busqueda",
-            (ScreenState.SEARCH,), vary=True,
+            (ScreenState.SEARCH,),
         )
         return panel is not None and self.select_radar_level(panel[0])
 
@@ -519,7 +550,6 @@ class HuntAgent:
         result = self.tap_transition(
             self.config.search_button_point, "Search", "monstruo_centrado",
             (ScreenState.MAP,) if self.config.fast_mode else (ScreenState.MAP, ScreenState.MARCHING),
-            vary=True,
         )
         if result is None:
             return None
@@ -565,7 +595,7 @@ class HuntAgent:
             result = self.tap_transition(
                 point, f"monstruo centrado intento {point_attempt}",
                 f"informacion_monstruo_punto_{point_attempt}",
-                (ScreenState.MONSTER_INFO,), retry_point=True, vary=True,
+                (ScreenState.MONSTER_INFO,), retry_point=True,
             )
             if result is not None:
                 return result[0]
@@ -779,12 +809,19 @@ class HuntAgent:
 
     def attack(self, monster_name: str | Future[str]) -> bool:
         formation: tuple[np.ndarray, ScreenState] | None = None
+        # Añadir la pausa antes de verificar la formación, nunca después de validarla.
+        extra_ms = 0
+        if self._take_variation("formation"):
+            extra_ms = random.randint(0, 80)
+            if self.debug:
+                LOGGER.info("Pausa adicional en formación: %d ms", extra_ms)
         for spear_attempt in range(1, self.config.max_spear_uses_per_attack + 2):
             result = self.tap_transition(
                 self.config.single_attack_point, "Attack sencillo",
                 "formacion_o_falta_spears",
                 (ScreenState.FORMATION, ScreenState.NO_SPEARS_WARNING,
                  ScreenState.EXPIRING_MONSTER),
+                extra_delay=extra_ms / 1000 if spear_attempt == 1 else 0.0,
             )
             if result is None:
                 return False
@@ -828,6 +865,7 @@ class HuntAgent:
             LOGGER.info("Nombre de la marcha: %s", monster_name)
         if not self.record_hunt_attack(monster_name):
             return False
+        self._after_confirmed_march()
         LOGGER.info(
             "Ataque enviado y confirmado: %d/%d (el limite cuenta marchas, no muertes)",
             self.hunts_done,
@@ -893,7 +931,7 @@ class HuntAgent:
 
     def city_round_trip(self, *, visit: bool = False) -> bool:
         """Comparte la navegación con el refresco, sin alterar sus límites."""
-        if not self.tap(self.config.go_home_point, "Go Home", vary=True):
+        if not self.tap(self.config.go_home_point, "Go Home", delay=0 if visit else None):
             return False
         inside = self.require_map_visibility(
             False,
@@ -904,35 +942,50 @@ class HuntAgent:
         if inside is None:
             return False
 
-        if visit:
-            if not self.confirm_city(inside):
+        # Un aviso puede aparecer entre la captura de Kingdom y el toque.
+        # Nunca repetir por tiempo: confirmar de nuevo la ciudad antes de salir.
+        taps = 0
+        city_reads = 0
+        for attempt in range(self.config.fast_state_retries * 2):
+            if self.stop_requested:
                 return False
-            if random.choice((True, False)):
-                end = (540 + random.choice((-80, 80)), 320)
-                if not self.swipe((540, 320), end, 420, "desplazar vista de la ciudad"):
-                    return False
-                if not self.confirm_city(self.capture("ciudad_tras_movimiento")):
-                    return False
+            if attempt:
+                inside = self.capture("verificar_salida_ciudad")
+            if self.vision.exterior_ready(inside):
+                LOGGER.info("De vuelta en el mapa. Comprobando la marcha.")
+                return True
+            if taps < 2 and self.vision.kingdom_button_visible(inside):
+                city_reads += 1
+                if not taps or city_reads >= 2:
+                    if visit and self.wait(random.randint(0, 80) / 1000):
+                        return False
+                    if not self.tap(self.config.go_home_point, "salir al mapa", delay=0):
+                        return False
+                    taps += 1
+                    city_reads = 0
+                    continue
+            else:
+                city_reads = 0
+                if not taps and self.vision.city_pack_visible(inside):
+                    LOGGER.info("Oferta de packs reconocida. Cerrando desde el margen exterior.")
+                    if not self.tap(self.config.go_home_point, "cerrar oferta fuera del panel"):
+                        return False
+                    taps += 1
+                    continue
+            if self.wait(self.config.state_poll_interval):
+                return False
+        return self.wait_for_intervention(
+            inside, "ciudad_sin_salida", "No se confirmó el regreso. Vuelve al mapa y pulsa Continuar.",
+        ) and self.vision.exterior_ready(self.capture("mapa_tras_intervencion"))
 
-        if not self.tap(self.config.go_home_point, "salir de la ciudad al mapa", vary=True):
+    def pan_exterior(self) -> bool:
+        """Solo se llama al confirmar Go Home y una marcha activa en el mapa."""
+        end = (540 + random.choice((-80, 80)), 760)
+        if not self.swipe((540, 760), end, 420, "desplazar mapa exterior"):
             return False
-        if self.require_map_visibility(
-            True,
-            "refresco_regreso_mapa",
-            attempts=self.config.fast_state_retries * 2,
-        ) is None:
-            return False
-        LOGGER.info("De vuelta en el mapa. Comprobando la marcha.")
-        return True
-
-    def confirm_city(self, image: np.ndarray) -> bool:
-        if self.vision.kingdom_button_visible(image):
-            return True
-        reason = "No se confirmó Kingdom. Revisa la ciudad antes de continuar."
-        LOGGER.error(reason)
-        self.save_error(image, "ciudad_sin_kingdom", reason)
-        self.stop_requested = True
-        return False
+        return self.require_map_visibility(
+            True, "mapa_tras_desplazamiento", attempts=self.config.fast_state_retries,
+        ) is not None
 
     def wait_for_hunt_queue(self, *, own_march: bool = False) -> bool:
         """Espera el regreso de las tropas antes de iniciar otra busqueda."""
@@ -943,8 +996,7 @@ class HuntAgent:
         non_map_since: float | None = None
         refreshes = 0
         next_refresh = self.config.queue_refresh_after
-        # Una sola decisión por marcha propia. Nunca se prolonga una espera para visitar.
-        visit_pending = own_march and self.config.visit_city and random.randrange(4) == 0
+        activity = self._take_variation("city", "map") if own_march else None
         LOGGER.info(
             "Esperando que termine la marcha de caza (maximo %.0f s)",
             self.config.max_queue_wait,
@@ -1037,12 +1089,17 @@ class HuntAgent:
                 self.stop_requested = True
                 return False
 
-            if visit_pending and elapsed >= self.config.queue_start_grace:
-                visit_pending = False
+            if activity and elapsed >= self.config.queue_start_grace:
+                selected, activity = activity, None
                 if (active and elapsed < 15 and elapsed + 10 < min(next_refresh, self.config.max_queue_wait)
-                        and self.vision.find(image, "go_home_label", (0, 1780, 210, 1920), 0.90)):
-                    LOGGER.info("Visita a la ciudad durante la marcha activa")
-                    if not self.city_round_trip(visit=True):
+                        and self.vision.exterior_ready(image)):
+                    if selected == "city":
+                        LOGGER.info("Visita a la ciudad durante la marcha activa")
+                        completed = self.city_round_trip(visit=True)
+                    else:
+                        LOGGER.info("Movimiento del mapa exterior durante la marcha activa")
+                        completed = self.pan_exterior()
+                    if not completed:
                         return False
                     clear_reads = 0
                     continue
@@ -1088,7 +1145,7 @@ class HuntAgent:
             threshold=0.70,
         )
         bag_point = bag.center if bag else self.config.items_bag_point
-        if not self.tap(bag_point, "mochila de Items", vary=True):
+        if not self.tap(bag_point, "mochila de Items"):
             return False
         items_screen = self.require_state(
             (ScreenState.ITEMS_STORE, ScreenState.ITEMS_INVENTORY),
@@ -1108,7 +1165,7 @@ class HuntAgent:
                 threshold=0.55,
             )
             items_point = items_tab.center if items_tab else self.config.items_tab_point
-            if not self.tap(items_point, "pestana Items", vary=True):
+            if not self.tap(items_point, "pestana Items"):
                 return False
             inventory = self.require_state(
                 ScreenState.ITEMS_INVENTORY,
@@ -1505,9 +1562,13 @@ def create_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--fast", action="store_true", help="usar captura RAW y ataques rápidos")
     parser.add_argument("--randomize-actions", action="store_true",
-                        help="variar toques de navegación hasta 3 px por eje y añadir hasta 80 ms")
+                        help="variar ocasionalmente un toque de búsqueda hasta 3 px por eje")
+    parser.add_argument("--vary-formation", action="store_true",
+                        help="añadir ocasionalmente hasta 80 ms al abrir la formación")
     parser.add_argument("--visit-city", action="store_true",
                         help="visitar ocasionalmente la ciudad durante las marchas propias")
+    parser.add_argument("--pan-map", action="store_true",
+                        help="desplazar ocasionalmente el mapa exterior durante las marchas propias")
     parser.add_argument("--analyze", type=Path, help="analizar una captura sin usar ADB")
     parser.add_argument("--check-assets", action="store_true", help="validar referencias y salir")
     parser.add_argument("--max-hunts", type=int, default=CONFIG.max_hunts)
@@ -1689,7 +1750,9 @@ def main() -> int:
             teleport_from_bag=args.teleport_from_bag,
             fast_mode=args.fast,
             randomize_actions=args.randomize_actions,
+            vary_formation=args.vary_formation,
             visit_city=args.visit_city,
+            pan_map=args.pan_map,
             hits_per_monster=args.hits_per_monster,
             spear_cost=args.spear_cost,
         )
@@ -1706,7 +1769,9 @@ def main() -> int:
             teleport_from_bag=args.teleport_from_bag,
             fast_mode=args.fast,
             randomize_actions=args.randomize_actions,
+            vary_formation=args.vary_formation,
             visit_city=args.visit_city,
+            pan_map=args.pan_map,
             hits_per_monster=args.hits_per_monster,
             spear_cost=args.spear_cost,
         )

@@ -7,6 +7,8 @@ import logging
 import os
 import queue
 import threading
+from collections import deque
+from copy import copy
 from dataclasses import replace
 from pathlib import Path
 from collections.abc import Callable
@@ -19,7 +21,9 @@ from hunt_adb import AdbController
 from hunt_config import ATTACKS_PER_MONSTER, CONFIG, SPEARS_PER_ATTACK, VERSION, HuntConfig
 from hunt_captures import CaptureStore, captures_enabled, set_captures_enabled
 from hunt_errors import ErrorRegistry
+from hunt_i18n import ACTIVITY, ENGLISH, LANGUAGES, english_detail
 from hunt_models import LiveSettings
+from hunt_preferences import panel_language, update_preferences
 from hunt_profiles import HuntProfileStore
 from hunt_registry import RegistryState
 from hunt_stats import SessionClock, clock_text, spear_budget
@@ -66,13 +70,25 @@ AgentFactory = Callable[..., AgentProtocol]
 
 
 class GuiLogHandler(logging.Handler):
-    def __init__(self, messages: queue.Queue[str]):
+    def __init__(self, messages: queue.Queue[dict[str, str]]):
         super().__init__()
         self.messages = messages
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            self.messages.put_nowait(self.format(record))
+            # Conservar el registro original para el archivo y evitar llamadas a Tk desde el agente.
+            translated = copy(record)
+            translated.msg = ACTIVITY.get(record.msg, record.msg)
+            if isinstance(record.args, tuple) and record.msg in ACTIVITY:
+                # No traducir nombres de monstruos ni los textos leídos por OCR.
+                raw_first = record.msg.startswith(("Nombre de la marcha:", "Monstruo=", "Registro actualizado:",
+                                                   "No se pudo leer la distancia"))
+                translated.args = tuple(
+                    (ACTIVITY.get(arg) or english_detail(arg))
+                    if isinstance(arg, str) and (index or not raw_first) else arg
+                    for index, arg in enumerate(record.args)
+                )
+            self.messages.put_nowait({"es": self.format(record), "en": self.format(translated)})
         except Exception:
             self.handleError(record)
 
@@ -92,7 +108,32 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         LOGGER.error("No se pudo abrir el panel de control: %s", exc)
         return 2
 
-    root.title(f"Hunt Agent {VERSION}  •  Caza de monstruos")
+    language = panel_language(CONFIG.preferences_path)
+
+    def tr(text: str, *args) -> str:
+        template = ENGLISH.get(text, text) if language == "en" else text
+        return template.format(*args) if args else template
+
+    class PanelText(tk.StringVar):
+        """Retiene el mensaje actual para redibujarlo sin repetir la acción."""
+
+        def show(self, text: str, *values, detail: str | None = None) -> None:
+            self.message = text, values, detail
+            self.refresh()
+
+        def refresh(self) -> None:
+            text, values, detail = self.message
+            if detail is not None:
+                values = (english_detail(detail) if language == "en" else detail, *values)
+            self.set(tr(text, *values))
+
+    captions = {}
+
+    def caption(text: str) -> tk.StringVar:
+        if text not in captions:
+            captions[text] = tk.StringVar(value=tr(text))
+        return captions[text]
+
     root.minsize(940, 615)
     style = ttk.Style(root)
     style.theme_use("clam")
@@ -140,22 +181,21 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     teleport_from_bag_var = tk.BooleanVar(value=args.teleport_from_bag)
     fast_var = tk.BooleanVar(value=args.fast)
     randomize_var = tk.BooleanVar(value=args.randomize_actions)
+    formation_var = tk.BooleanVar(value=args.vary_formation)
     visit_city_var = tk.BooleanVar(value=args.visit_city)
-    initial_distance = (
-        "Sin filtro"
-        if not args.max_distance_km
-        else f"{args.max_distance_km} km"
-    )
-    distance_var = tk.StringVar(value=initial_distance)
+    pan_map_var = tk.BooleanVar(value=args.pan_map)
+    initial_distance = args.max_distance_km or None
     max_hunts_var = tk.StringVar(value=str(args.max_hunts))
     max_teleports_var = tk.StringVar(value="Auto" if args.max_teleports is None else str(args.max_teleports))
     max_searches_var = tk.StringVar(value=str(args.max_searches))
     daily_goal_var = tk.StringVar(value=str(args.daily_goal))
-    status_var = tk.StringVar(value="Listo para iniciar")
-    connection_var = tk.StringVar(value="Conexion ADB no comprobada")
+    status_var = PanelText()
+    status_var.show("Listo para iniciar")
+    connection_var = PanelText()
+    connection_var.show("Conexión ADB no comprobada")
     profile_store = HuntProfileStore(CONFIG.profiles_path)
     profiles = profile_store.load()
-    profile_var = tk.StringVar(value="Elegir perfil")
+    profile_var = tk.StringVar(value=tr("Elegir perfil"))
     counter_vars = {
         "ataques_sesion": tk.StringVar(value="0"),
         "monstruos_sesion": tk.StringVar(value="0"),
@@ -163,7 +203,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         "monstruos_historicos": tk.StringVar(value="0"),
         "teleports": tk.StringVar(value="0"),
         "busquedas": tk.StringVar(value="0"),
-        "meta_diaria": tk.StringVar(value="Sin meta"),
+        "meta_diaria": tk.StringVar(value=tr("Sin meta")),
         "tiempo_ataque": tk.StringVar(value="—"),
         "tiempo_captura": tk.StringVar(value="—"),
     }
@@ -183,7 +223,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         counter_vars[key] = tk.StringVar(value="—")
 
     def label(parent, text="", *, var=None, color=ink, face=font, **kwargs):
-        return tk.Label(parent, text=text, textvariable=var, fg=color, bg=parent["bg"],
+        return tk.Label(parent, textvariable=var if var is not None else caption(text), fg=color, bg=parent["bg"],
                         font=face, anchor="w", borderwidth=0, **kwargs)
 
     def block(parent, color=surface, x=0, y=0):
@@ -202,7 +242,12 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     emblem.create_oval(16, 16, 22, 22, fill=gold, outline="")
     label(header, "Hunt Agent", face=("Segoe UI Semibold", -25)).pack(side="left")
     label(header, f"v{VERSION}", color=muted).pack(side="left", padx=10)
-    connect_button = ttk.Button(header, text="Conectar BlueStacks")
+    language_combo = ttk.Combobox(header, state="readonly", width=8, font=font,
+                                  values=list(LANGUAGES.values()))
+    language_combo.set(LANGUAGES[language])
+    language_combo.pack(side="right")
+    label(header, "Idioma", color=muted).pack(side="right", padx=(16, 6))
+    connect_button = ttk.Button(header, textvariable=caption("Conectar BlueStacks"))
     connect_button.pack(side="right")
     label(header, var=connection_var, color=muted).pack(side="right", padx=14)
 
@@ -220,9 +265,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     profile_combo = ttk.Combobox(profiles_row, textvariable=profile_var,
                                  values=sorted(profiles), state="readonly", width=12, font=font)
     profile_combo.pack(side="left", expand=True, fill="x")
-    load_profile_button = ttk.Button(profiles_row, text="Cargar")
-    save_profile_button = ttk.Button(profiles_row, text="Guardar")
-    delete_profile_button = ttk.Button(profiles_row, text="Eliminar")
+    load_profile_button = ttk.Button(profiles_row, textvariable=caption("Cargar"))
+    save_profile_button = ttk.Button(profiles_row, textvariable=caption("Guardar"))
+    delete_profile_button = ttk.Button(profiles_row, textvariable=caption("Eliminar"))
     for button in (load_profile_button, save_profile_button, delete_profile_button):
         button.pack(side="left", padx=(5, 0))
 
@@ -230,8 +275,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     tabs.pack(fill="both", expand=True)
     setup = block(tabs, y=6)
     limits = block(tabs, y=6)
-    tabs.add(setup, text="Caza")
-    tabs.add(limits, text="Límites y herramientas")
+    tabs.add(setup)
+    tabs.add(limits)
 
     def number(parent, variable, minimum=0):
         return ttk.Spinbox(parent, textvariable=variable, from_=minimum, to=1_000_000,
@@ -249,9 +294,20 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     pair(setup, "Meta diaria", number(setup, daily_goal_var), 0, 2)
     pair(setup, "Golpes / baja", number(setup, hits_var, 1), 1, 0)
     pair(setup, "Lanzas / golpe", number(setup, cost_var), 1, 2)
-    distances = list(dict.fromkeys(["Sin filtro", "10 km", "20 km", initial_distance]))
-    pair(setup, "Distancia", ttk.Combobox(setup, textvariable=distance_var,
-         values=distances, state="readonly", width=9, font=font), 2, 0)
+    distances = [None, 10, 15, 18, 20]
+    distance_combo = ttk.Combobox(setup, state="readonly", width=9, font=font)
+
+    def set_distance(km: int | None) -> None:
+        if km not in distances:
+            distances.append(km)  # Valor personalizado de la consola o de un perfil.
+        distance_combo.configure(values=[tr("Sin filtro") if d is None else f"{d} km" for d in distances])
+        distance_combo.current(distances.index(km))
+
+    def selected_distance() -> int | None:
+        return distances[distance_combo.current()]
+
+    set_distance(initial_distance)
+    pair(setup, "Distancia", distance_combo, 2, 0)
     pair(setup, "Tope RTP", ttk.Entry(setup, textvariable=max_teleports_var,
          width=7, font=font), 2, 2)
     label(setup, var=cap_hint, color=gold, face=("Segoe UI", -13)).grid(
@@ -260,16 +316,22 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     choices.grid(row=4, column=0, columnspan=4, sticky="ew")
     for title, key in (("Catapultas", "catapults"), ("Caballería + catapultas", "cavalry_catapults"),
                        ("Todos", "all")):
-        ttk.Radiobutton(choices, text=title, value=key, variable=target_var).pack(side="left", padx=(0, 8))
+        ttk.Radiobutton(choices, textvariable=caption(title), value=key, variable=target_var).pack(side="left", padx=(0, 8))
     modes = block(setup)
     modes.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(6, 0))
     for title, value in (("Rápido", True), ("Clásico", False)):
-        ttk.Radiobutton(modes, text=title, variable=fast_var, value=value).pack(side="left", padx=(0, 12))
-    ttk.Checkbutton(modes, text="RTP desde bolsa", variable=teleport_from_bag_var).pack(side="right")
+        ttk.Radiobutton(modes, textvariable=caption(title), variable=fast_var, value=value).pack(side="left", padx=(0, 12))
+    ttk.Checkbutton(modes, textvariable=caption("RTP desde bolsa"), variable=teleport_from_bag_var).pack(side="right")
     variation = block(setup)
     variation.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(5, 0))
-    ttk.Checkbutton(variation, text="Variar clics y tiempos", variable=randomize_var).pack(side="left")
-    ttk.Checkbutton(variation, text="Visitar ciudad en marcha", variable=visit_city_var).pack(side="right")
+    variation.columnconfigure(0, weight=1)
+    label(variation, "Una opción al azar cada 3–10 marchas confirmadas",
+          color=muted, face=("Segoe UI", -13)).grid(row=0, column=0, columnspan=2, sticky="w")
+    for i, (title, option) in enumerate((
+        ("Variar toques", randomize_var), ("Pausa en formación", formation_var),
+        ("Visitar ciudad en marcha", visit_city_var), ("Mover mapa exterior", pan_map_var),
+    )):
+        ttk.Checkbutton(variation, textvariable=caption(title), variable=option).grid(row=1 + i // 2, column=i % 2, sticky="w")
 
     max_hunts_input = number(limits, max_hunts_var, 1)
     max_searches_input = number(limits, max_searches_var, 1)
@@ -281,9 +343,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
               row=1, column=0, columnspan=4, sticky="w", pady=9)
     tools = block(limits)
     tools.grid(row=2, column=0, columnspan=4, sticky="ew")
-    diagnostic_button = ttk.Button(tools, text="Captura")
-    errors_button = ttk.Button(tools, text="Ver errores")
-    clear_button = ttk.Button(tools, text="Borrar registros")
+    diagnostic_button = ttk.Button(tools, textvariable=caption("Captura"))
+    errors_button = ttk.Button(tools, textvariable=caption("Ver errores"))
+    clear_button = ttk.Button(tools, textvariable=caption("Borrar registros"))
     diagnostic_button.pack(side="left")
     errors_button.pack(side="left", padx=6)
     clear_button.pack(side="right")
@@ -293,39 +355,39 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     def update_size() -> None:
         entries = captures.entries()
         size = sum(entry.size for entry in entries) / 2**20
-        size_var.set(f"{len(entries)} automáticas · {size:.1f} MB")
+        size_var.set(tr("{} automáticas · {:.1f} MB", len(entries), size))
 
     def change_capture_policy() -> None:
         try:
             set_captures_enabled(CONFIG.preferences_path, auto_var.get())
         except OSError:
-            status_var.set("El cambio de capturas solo se aplicará en esta sesión.")
+            status_var.show("El cambio de capturas solo se aplicará en esta sesión.")
 
     def clean_captures() -> None:
         entries = captures.entries()
         if entries and messagebox.askyesno(
-            "Limpiar capturas",
-            f"¿Eliminar {len(entries)} capturas automáticas? Las manuales y los registros se conservarán.",
+            tr("Limpiar capturas"),
+            tr("¿Eliminar {} capturas automáticas? Las manuales y los registros se conservarán.", len(entries)),
             parent=root,
         ):
             removed, freed = captures.clean(clear_all=True)
-            status_var.set(f"{removed} capturas eliminadas · {freed / 2**20:.1f} MB liberados")
+            status_var.show("{} capturas eliminadas · {:.1f} MB liberados", removed, freed / 2**20)
         update_size()
 
     options = block(limits)
     options.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(7, 0))
-    auto_check = ttk.Checkbutton(options, text="Capturas automáticas", variable=auto_var,
+    auto_check = ttk.Checkbutton(options, textvariable=caption("Capturas automáticas"), variable=auto_var,
                                  command=change_capture_policy)
     auto_check.pack(side="left")
     if args.no_captures:
         auto_check.configure(state="disabled")
     pinned = tk.BooleanVar(value=False)
-    ttk.Checkbutton(options, text="Siempre visible",
+    ttk.Checkbutton(options, textvariable=caption("Siempre visible"),
         command=lambda: root.attributes("-topmost", pinned.get()),
         variable=pinned).pack(side="right")
     storage = block(limits)
     storage.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(6, 0))
-    clean_button = ttk.Button(storage, text="Limpiar capturas", command=clean_captures)
+    clean_button = ttk.Button(storage, textvariable=caption("Limpiar capturas"), command=clean_captures)
     clean_button.pack(side="left")
     label(storage, var=size_var, color=muted).pack(side="left", padx=8)
     update_size()
@@ -376,11 +438,11 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
 
     buttons = block(content, bg)
     buttons.pack(fill="x", pady=10)
-    start_button = ttk.Button(buttons, text="Iniciar caza", style="Start.TButton")
-    stop_button = ttk.Button(buttons, text="Detener seguro", style="Stop.TButton", state="disabled")
-    restart_button = ttk.Button(buttons, text="Reiniciar", state="disabled")
-    continue_button = ttk.Button(buttons, text="Continuar", state="disabled")
-    recover_button = ttk.Button(buttons, text="Volver al mapa", state="disabled")
+    start_button = ttk.Button(buttons, textvariable=caption("Iniciar caza"), style="Start.TButton")
+    stop_button = ttk.Button(buttons, textvariable=caption("Detener seguro"), style="Stop.TButton", state="disabled")
+    restart_button = ttk.Button(buttons, textvariable=caption("Reiniciar"), state="disabled")
+    continue_button = ttk.Button(buttons, textvariable=caption("Continuar"), state="disabled")
+    recover_button = ttk.Button(buttons, textvariable=caption("Volver al mapa"), state="disabled")
     for button in (start_button, stop_button, restart_button):
         button.pack(side="left", padx=(0, 8))
     recover_button.pack(side="right")
@@ -393,7 +455,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     )
     log_view.pack(fill="both", expand=True)
 
-    log_messages: queue.Queue[str] = queue.Queue()
+    log_messages: queue.Queue[dict[str, str]] = queue.Queue()
+    activity = deque(maxlen=1200)
     gui_handler = GuiLogHandler(log_messages)
     gui_handler.setFormatter(logging.Formatter("%(asctime)s  %(message)s", datefmt="%H:%M:%S"))
     LOGGER.addHandler(gui_handler)
@@ -401,16 +464,14 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     preview_settings = LiveSettings(
         monster_level=level_var.get(),
         catapults_only=target_var.get() == "catapults",
-        max_distance_km=(
-            None
-            if distance_var.get() == "Sin filtro"
-            else int(distance_var.get().split()[0])
-        ),
+        max_distance_km=selected_distance(),
         cavalry_catapults_only=target_var.get() == "cavalry_catapults",
         teleport_from_bag=teleport_from_bag_var.get(),
         fast_mode=fast_var.get(),
         randomize_actions=randomize_var.get(),
+        vary_formation=formation_var.get(),
         visit_city=visit_city_var.get(),
+        pan_map=pan_map_var.get(),
     )
     preview_agent = agent_factory(
         build_config(args, preview_settings),
@@ -421,11 +482,6 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         counter_vars["ataques_historicos"].set(str(preview_agent.historical_hunts))
         counter_vars["monstruos_historicos"].set(
             str(preview_agent.historical_monsters)
-        )
-        counter_vars["meta_diaria"].set(
-            "Sin meta"
-            if not args.daily_goal
-            else f"{preview_agent.daily_monsters_today}/{args.daily_goal}"
         )
 
     agent: AgentProtocol | None = None
@@ -447,15 +503,15 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         state = current.registry_state
         today = datetime.now().astimezone().date().isoformat() == state.daily_date
         count = state.daily_monsters_by_level[level] if today else 0
-        goal_caption.set(f"META DIARIA    /    NIVEL {level}")
-        counter_vars["meta_diaria"].set(f"{count} / {goal}" if goal else f"{count} hoy")
+        goal_caption.set(tr("META DIARIA    /    NIVEL {}", level))
+        counter_vars["meta_diaria"].set(f"{count} / {goal}" if goal else tr("{} hoy", count))
         progress.set(min(100, 100 * count / goal) if goal else 0)
         remaining = max(0, goal - count)
-        hint = "Sin meta" if not goal else "Meta cumplida" if not remaining else f"Faltan {remaining}"
+        hint = tr("Sin meta") if not goal else tr("Meta cumplida") if not remaining else tr("Faltan {}", remaining)
         if remaining and current.config.monster_level == level and current.mean_hunt_seconds:
-            hint += "  ·  Restan ~" + elapsed_text(remaining * current.mean_hunt_seconds)
+            hint += "  ·  " + tr("Restan ~{}", elapsed_text(remaining * current.mean_hunt_seconds))
         remaining_var.set(hint)
-        budget_title.set("Meta completa" if goal else "Tope de marchas")
+        budget_title.set(tr("Meta completa" if goal else "Tope de marchas"))
         budget = spear_budget(goal, hits, cost, count, state.partials.get(level), limit, sent)
         amounts = (budget.total, budget.stacks(budget.total), budget.remaining,
                    budget.stacks(budget.remaining)) if budget else (None,) * 4
@@ -477,9 +533,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             return
         auto = auto_teleports(goal, hits)
         if max_teleports_var.get().strip().lower() == "auto":
-            cap_hint.set(f"RTP automático · hasta {auto:,} por sesión. Escribe 0 para desactivar.")
+            cap_hint.set(tr("RTP automático · hasta {:,} por sesión. Escribe 0 para desactivar.", auto))
         else:
-            cap_hint.set(f"Tope manual de RTP. Escribe Auto para usar {auto:,} por sesión.")
+            cap_hint.set(tr("Tope manual de RTP. Escribe Auto para usar {:,} por sesión.", auto))
         if worker is None:
             display_goal(agent or preview_agent, level_var.get(), goal, hits, cost, limit, 0)
 
@@ -489,17 +545,17 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         cost_var.set(str(SPEARS_PER_ATTACK.get(level, 0)))
 
     def selected_settings() -> LiveSettings:
-        label = distance_var.get()
-        distance = None if label == "Sin filtro" else int(label.split()[0])
         return LiveSettings(
             monster_level=level_var.get(),
             catapults_only=target_var.get() == "catapults",
-            max_distance_km=distance,
+            max_distance_km=selected_distance(),
             cavalry_catapults_only=target_var.get() == "cavalry_catapults",
             teleport_from_bag=teleport_from_bag_var.get(),
             fast_mode=fast_var.get(),
             randomize_actions=randomize_var.get(),
+            vary_formation=formation_var.get(),
             visit_city=visit_city_var.get(),
+            pan_map=pan_map_var.get(),
             hits_per_monster=int(hits_var.get()) if hits_var.get().isdecimal() else None,
             spear_cost=int(cost_var.get()) if cost_var.get().isdecimal() else None,
         )
@@ -516,9 +572,11 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             teleport_from_bag_var.get(),
             fast_var.get(),
             randomize_var.get(),
+            formation_var.get(),
             visit_city_var.get(),
+            pan_map_var.get(),
             hits_var.get(), cost_var.get(),
-            distance_var.get(),
+            selected_distance(),
             None if goal_active else max_hunts_var.get().strip(),
             max_teleports_var.get().strip(),
             goal_text,
@@ -535,13 +593,16 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         max_searches_input.configure(state=state)
 
     def current_profile_values() -> dict[str, object]:
+        distance = selected_distance()
         return {
             "monster_level": level_var.get(),
             "target_mode": target_var.get(),
             "teleport_from_bag": teleport_from_bag_var.get(),
             "randomize_actions": randomize_var.get(),
+            "vary_formation": formation_var.get(),
             "visit_city": visit_city_var.get(),
-            "distance": distance_var.get(),
+            "pan_map": pan_map_var.get(),
+            "distance": f"{distance} km" if distance else "Sin filtro",
             "max_hunts": max_hunts_var.get().strip(),
             "max_teleports": max_teleports_var.get().strip(),
             "max_searches": max_searches_var.get().strip(),
@@ -554,12 +615,12 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         nonlocal profiles
         profiles = profile_store.load()
         profile_combo.configure(values=sorted(profiles))
-        profile_var.set(selected if selected in profiles else "Elegir perfil")
+        profile_var.set(selected if selected in profiles else tr("Elegir perfil"))
 
     def load_selected_profile() -> None:
         values = profiles.get(profile_var.get())
         if values is None:
-            status_var.set("Selecciona un perfil")
+            status_var.show("Selecciona un perfil")
             return
         try:
             level = int(values["monster_level"])
@@ -571,56 +632,59 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             target_var.set(str(values["target_mode"]))
             teleport_from_bag_var.set(bool(values["teleport_from_bag"]))
             randomize_var.set(values.get("randomize_actions", False))
+            formation_var.set(values.get("vary_formation", randomize_var.get()))
             visit_city_var.set(values.get("visit_city", False))
-            distance_var.set(str(values["distance"]))
+            pan_map_var.set(values.get("pan_map", False))
+            distance = str(values["distance"])
+            set_distance(None if distance in ("Sin filtro", "No filter") else int(distance.split(" ")[0]))
             max_hunts_var.set(str(values["max_hunts"]))
             max_teleports_var.set(str(values["max_teleports"]))
             max_searches_var.set(str(values["max_searches"]))
             daily_goal_var.set(str(values["daily_goal"]))
         except (KeyError, TypeError, ValueError):
-            status_var.set("El perfil seleccionado es invalido")
+            status_var.show("El perfil seleccionado es inválido")
             return
-        status_var.set(f"Perfil cargado: {profile_var.get()}")
+        status_var.show("Perfil cargado: {}", profile_var.get())
 
     def save_current_profile() -> None:
         name = simpledialog.askstring(
-            "Guardar perfil",
-            "Nombre del perfil:",
+            tr("Guardar perfil"),
+            tr("Nombre del perfil:"),
             parent=root,
         )
         if name is None or not name.strip():
             return
         clean_name = name.strip()
         if clean_name in profiles and not messagebox.askyesno(
-            "Reemplazar perfil",
-            f"El perfil '{clean_name}' ya existe. ¿Deseas reemplazarlo?",
+            tr("Reemplazar perfil"),
+            tr("El perfil '{}' ya existe. ¿Deseas reemplazarlo?", clean_name),
             parent=root,
         ):
             return
         if profile_store.save(clean_name, current_profile_values()):
             refresh_profiles(clean_name)
-            status_var.set(f"Perfil guardado: {clean_name}")
+            status_var.show("Perfil guardado: {}", clean_name)
         else:
             messagebox.showerror(
-                "No se pudo guardar",
-                "Revisa el log de actividad.",
+                tr("No se pudo guardar"),
+                tr("Revisa el log de actividad."),
                 parent=root,
             )
 
     def delete_selected_profile() -> None:
         name = profile_var.get()
         if name not in profiles:
-            status_var.set("Selecciona un perfil")
+            status_var.show("Selecciona un perfil")
             return
         if not messagebox.askyesno(
-            "Eliminar perfil",
-            f"¿Eliminar el perfil '{name}'?",
+            tr("Eliminar perfil"),
+            tr("¿Eliminar el perfil '{}'?", name),
             parent=root,
         ):
             return
         if profile_store.delete(name):
             refresh_profiles()
-            status_var.set(f"Perfil eliminado: {name}")
+            status_var.show("Perfil eliminado: {}", name)
 
     def update_restart_state(*_args: object) -> None:
         running = worker is not None and worker.is_alive()
@@ -636,10 +700,10 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         try:
             parsed = int(value)
         except ValueError:
-            status_var.set(f"{label} debe ser un numero entero")
+            status_var.show("{} debe ser un número entero", detail=label)
             return None
         if parsed < minimum:
-            status_var.set(f"{label} debe ser al menos {minimum}")
+            status_var.show("{} debe ser al menos {}", minimum, detail=label)
             return None
         return parsed
 
@@ -651,7 +715,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
                 answer.put(None)
                 return
             selected = simpledialog.askinteger(
-                "Elegir instancia", "Puerto ADB de BlueStacks (" + ", ".join(map(str, ports)) + ")",
+                tr("Elegir instancia"), tr("Puerto ADB de BlueStacks ({})", ", ".join(map(str, ports))),
                 parent=root, minvalue=1, maxvalue=65535)
             answer.put(selected)
 
@@ -702,7 +766,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             LOGGER.info("Captura diagnostica guardada: %s", path)
             diagnostic_results.put((True, str(path)))
         except Exception as exc:
-            LOGGER.exception("No se pudo guardar la captura diagnostica")
+            LOGGER.exception("No se pudo guardar la captura diagnóstica")
             ErrorRegistry(config.error_registry_path).record(
                 "captura_diagnostica",
                 str(exc),
@@ -714,14 +778,14 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         if connection_worker is not None and connection_worker.is_alive():
             return
         if worker is not None and worker.is_alive():
-            status_var.set("El agente ya esta usando la conexion ADB")
+            status_var.show("El agente ya está usando la conexión ADB")
             return
         if diagnostic_worker is not None and diagnostic_worker.is_alive():
-            status_var.set("Espera a que termine la captura diagnostica")
+            status_var.show("Espera a que termine la captura diagnóstica")
             return
         config = build_config(args, selected_settings())
-        connection_var.set("Conectando a BlueStacks...")
-        status_var.set("Comprobando ADB")
+        connection_var.show("Conectando a BlueStacks...")
+        status_var.show("Comprobando ADB")
         connect_button.configure(state="disabled")
         connection_worker = threading.Thread(
             target=connection_task,
@@ -734,15 +798,15 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     def capture_diagnostic() -> None:
         nonlocal diagnostic_worker
         if worker is not None and worker.is_alive():
-            status_var.set("Deten el agente antes de tomar una captura manual")
+            status_var.show("Detén el agente antes de tomar una captura manual")
             return
         if connection_worker is not None and connection_worker.is_alive():
-            status_var.set("Espera a que termine la conexion ADB")
+            status_var.show("Espera a que termine la conexión ADB")
             return
         if diagnostic_worker is not None and diagnostic_worker.is_alive():
             return
         config = build_config(args, selected_settings())
-        status_var.set("Guardando captura diagnostica...")
+        status_var.show("Guardando captura diagnóstica...")
         diagnostic_button.configure(state="disabled")
         diagnostic_worker = threading.Thread(
             target=diagnostic_task,
@@ -756,17 +820,12 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         config = build_config(args, selected_settings())
         records = ErrorRegistry(config.error_registry_path).load_recent(100)
         window = tk.Toplevel(root)
-        window.title("Historial de errores")
         window.geometry("950x420")
         window.transient(root)
         frame = ttk.Frame(window, padding=12)
         frame.pack(fill="both", expand=True)
         columns = ("fecha", "tipo", "mensaje", "captura")
         tree = ttk.Treeview(frame, columns=columns, show="headings")
-        tree.heading("fecha", text="Fecha")
-        tree.heading("tipo", text="Tipo")
-        tree.heading("mensaje", text="Mensaje")
-        tree.heading("captura", text="Captura")
         tree.column("fecha", width=170, stretch=False)
         tree.column("tipo", width=180, stretch=False)
         tree.column("mensaje", width=330)
@@ -776,20 +835,29 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         available = {item.path.name: item.path for item in captures.entries()}
-        for record in records:
-            filename = Path(record.capture_path).name if record.capture_path else ""
-            tree.insert(
-                "",
-                "end",
-                values=(
-                    record.timestamp,
-                    record.category,
-                    record.message,
-                    filename if filename in available else ("Retirada" if filename else "Sin captura"),
-                ),
-            )
-        if not records:
-            tree.insert("", "end", values=("", "Sin errores registrados", "", ""))
+
+        def render_history(_event=None) -> None:
+            window.title(tr("Historial de errores"))
+            for key, title in zip(columns, ("Fecha", "Tipo", "Mensaje", "Captura")):
+                tree.heading(key, text=tr(title))
+            tree.delete(*tree.get_children())
+            for record in records:
+                filename = Path(record.capture_path).name if record.capture_path else ""
+                tree.insert(
+                    "",
+                    "end",
+                    values=(
+                        record.timestamp,
+                        record.category,
+                        english_detail(record.message) if language == "en" else record.message,
+                        filename if filename in available else tr("Retirada" if filename else "Sin captura"),
+                    ),
+                )
+            if not records:
+                tree.insert("", "end", values=("", tr("Sin errores registrados"), "", ""))
+
+        window.bind("<<LanguageChanged>>", render_history)
+        render_history()
 
         def open_selected_capture(_event: object | None = None) -> None:
             selection = tree.selection()
@@ -809,10 +877,10 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         if worker is not None and worker.is_alive():
             return
         if connection_worker is not None and connection_worker.is_alive():
-            status_var.set("Espera a que termine la conexion ADB")
+            status_var.show("Espera a que termine la conexión ADB")
             return
         if diagnostic_worker is not None and diagnostic_worker.is_alive():
-            status_var.set("Espera a que termine la captura diagnostica")
+            status_var.show("Espera a que termine la captura diagnóstica")
             return
         daily_goal = parse_limit(daily_goal_var.get(), "Meta diaria", 0)
         hits = parse_limit(hits_var.get(), "Golpes por monstruo", 1)
@@ -832,7 +900,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             max_hunts, max_searches = effective_run_limits(daily_goal, 1, 1)
         else:
             max_hunts = parse_limit(max_hunts_var.get(), "Marchas", 1)
-            max_searches = parse_limit(max_searches_var.get(), "Busquedas", 1)
+            max_searches = parse_limit(max_searches_var.get(), "Búsquedas", 1)
             if max_hunts is None or max_searches is None:
                 return
         config = build_config(
@@ -849,9 +917,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         active_settings_signature = settings_signature()
         worker_result = None
         stop_from_panel = False
-        status_var.set(f"Cazando nivel {config.monster_level}   ·   {hits} golpes por baja   ·   "
-                       f"Tope de {max_teleports:,} teleports")
-        connection_var.set("Conectando automaticamente...")
+        status_var.show("Cazando nivel {}   ·   {} golpes por baja   ·   Tope de {:,} teleports",
+                        config.monster_level, hits, max_teleports)
+        connection_var.show("Conectando automáticamente...")
         connect_button.configure(state="disabled")
         start_button.configure(state="disabled")
         stop_button.configure(state="normal")
@@ -873,7 +941,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             return
         continue_button.configure(state="disabled")
         recover_button.configure(state="disabled")
-        status_var.set("Comprobando la pantalla otra vez...")
+        status_var.show("Comprobando la pantalla otra vez...")
         agent.resume_after_intervention(try_back=try_back)
 
     def sound_alert(remaining: int = 3) -> None:
@@ -888,7 +956,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             return
         stop_from_panel = True
         agent.stop_requested = True
-        status_var.set("Deteniendo de forma segura...")
+        status_var.show("Deteniendo de forma segura...")
         stop_button.configure(state="disabled")
         LOGGER.info("Detencion segura solicitada desde el panel")
 
@@ -904,22 +972,22 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         restart_pending = True
         restart_button.configure(state="disabled")
         stop_agent()
-        status_var.set("Deteniendo para reiniciar...")
+        status_var.show("Deteniendo para reiniciar...")
 
     def clear_hunt_records() -> None:
         nonlocal agent
         if worker is not None and worker.is_alive():
-            status_var.set("Deten el agente antes de borrar los registros")
+            status_var.show("Detén el agente antes de borrar los registros")
             return
         registry_path = build_config(args, selected_settings()).hunt_registry_path
         if not registry_path.exists():
-            status_var.set("El registro ya esta vacio")
+            status_var.show("El registro ya está vacío")
             return
         confirmed = messagebox.askyesno(
-            "Borrar registros",
-            "Se eliminara todo el historial de caza y el conteo volvera a cero.\n\n"
-            "Los logs y las capturas no se borraran. Esta accion no se puede deshacer.\n\n"
-            "¿Deseas continuar?",
+            tr("Borrar registros"),
+            tr("Se eliminará todo el historial de caza y el conteo volverá a cero.\n\n"
+               "Los logs y las capturas no se borrarán. Esta acción no se puede deshacer.\n\n"
+               "¿Deseas continuar?"),
             parent=root,
         )
         if not confirmed:
@@ -929,8 +997,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         except OSError as exc:
             LOGGER.exception("No se pudo borrar el registro de caza")
             messagebox.showerror(
-                "No se pudo borrar",
-                f"No se pudo eliminar {registry_path.name}:\n{exc}",
+                tr("No se pudo borrar"),
+                tr("No se pudo eliminar {}:\n{}", registry_path.name, exc),
                 parent=root,
             )
             return
@@ -940,12 +1008,12 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         for value in counter_vars.values():
             value.set("0")
         counter_vars["meta_diaria"].set(
-            "Sin meta"
+            tr("Sin meta")
             if daily_goal_var.get().strip() in {"", "0"}
             else f"0/{daily_goal_var.get().strip()}"
         )
         refresh_limits()
-        status_var.set("Registros borrados. El conteo comienza desde cero.")
+        status_var.show("Registros borrados. El conteo comienza desde cero.")
         LOGGER.info("Registro de caza borrado desde el panel: %s", registry_path)
 
     def cleanup_and_close() -> None:
@@ -962,7 +1030,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         closing = True
         if worker is not None and worker.is_alive():
             stop_agent()
-            status_var.set("Cerrando despues de detener de forma segura...")
+            status_var.show("Cerrando después de detener de forma segura...")
         else:
             cleanup_and_close()
 
@@ -986,19 +1054,26 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             refresh_limits()
         active_settings_signature = None
         if stop_from_panel:
-            status_var.set("Detenido de forma segura")
+            status_var.show("Detenido de forma segura")
         elif result == 0:
-            status_var.set("Meta diaria cumplida" if agent and agent.config.daily_monster_goal
+            status_var.show("Meta diaria cumplida" if agent and agent.config.daily_monster_goal
                            and agent.daily_monsters_today >= agent.config.daily_monster_goal
                            else "Sesión completada")
         else:
-            status_var.set("Ejecucion detenida; revisa la actividad")
+            status_var.show("Ejecución detenida. Revisa la actividad.")
             sound_alert()
         if closing:
             cleanup_and_close()
         elif restart_pending:
             restart_pending = False
             root.after(300, start_agent)
+
+    def render_activity() -> None:
+        log_view.configure(state="normal")
+        log_view.delete("1.0", "end")
+        log_view.insert("end", "".join(row[language] + "\n" for row in activity))
+        log_view.see("end")
+        log_view.configure(state="disabled")
 
     def poll_panel() -> None:
         nonlocal connection_worker, diagnostic_worker, intervention_seen
@@ -1007,8 +1082,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
                 message = log_messages.get_nowait()
             except queue.Empty:
                 break
+            activity.append(message)
             log_view.configure(state="normal")
-            log_view.insert("end", message + "\n")
+            log_view.insert("end", message[language] + "\n")
             if int(log_view.index("end-1c").split(".")[0]) > 1500:
                 log_view.delete("1.0", "300.0")
             log_view.see("end")
@@ -1020,12 +1096,12 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             except queue.Empty:
                 break
             if connected:
-                connection_var.set(f"ADB conectado: {detail}")
+                connection_var.show("ADB conectado: {}", detail)
                 if worker is None or not worker.is_alive():
-                    status_var.set("Listo para iniciar")
+                    status_var.show("Listo para iniciar")
             else:
-                connection_var.set("ADB no conectado")
-                status_var.set(f"Conexion fallida: {detail}")
+                connection_var.show("ADB no conectado")
+                status_var.show("Conexión fallida: {}", detail=detail)
         if connection_worker is not None and not connection_worker.is_alive():
             connection_worker = None
             if worker is None or not worker.is_alive():
@@ -1037,9 +1113,9 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             except queue.Empty:
                 break
             if diagnostic_ok:
-                status_var.set(f"Captura guardada: {diagnostic_detail}")
+                status_var.show("Captura guardada: {}", diagnostic_detail)
             else:
-                status_var.set(f"Fallo de captura: {diagnostic_detail}")
+                status_var.show("Fallo de captura: {}", detail=diagnostic_detail)
                 sound_alert()
         if diagnostic_worker is not None and not diagnostic_worker.is_alive():
             diagnostic_worker = None
@@ -1070,9 +1146,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
                              cfg.attacks_per_monster, cfg.spears_per_attack,
                              cfg.max_hunts, agent.hunts_done)
             if agent.intervention_requested:
-                status_var.set(
-                    "ATENCION: " + (agent.intervention_reason or "revisa BlueStacks")
-                )
+                status_var.show("ATENCIÓN: {}", detail=agent.intervention_reason or "Revisa BlueStacks")
                 continue_button.configure(state="normal")
                 recover_button.configure(state="normal")
                 if not intervention_seen:
@@ -1088,6 +1162,34 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         if not cleaned_up:
             root.after(200, poll_panel)
 
+    def refresh_language() -> None:
+        root.title(f"Hunt Agent {VERSION}  •  {tr('Caza de monstruos')}")
+        for text, variable in captions.items():
+            variable.set(tr(text))
+        tabs.tab(setup, text=tr("Caza"))
+        tabs.tab(limits, text=tr("Límites y herramientas"))
+        if profile_combo.current() < 0:
+            profile_var.set(tr("Elegir perfil"))
+        set_distance(selected_distance())
+        status_var.refresh()
+        connection_var.refresh()
+        render_activity()
+        update_size()
+        refresh_limits()
+        for window in root.winfo_children():
+            if isinstance(window, tk.Toplevel):
+                window.event_generate("<<LanguageChanged>>")
+
+    def change_language(_event) -> None:
+        nonlocal language
+        language = list(LANGUAGES)[language_combo.current()]
+        refresh_language()
+        try:
+            update_preferences(CONFIG.preferences_path, language=language)
+        except OSError:
+            status_var.show("El idioma solo se aplicará en esta sesión.")
+
+    language_combo.bind("<<ComboboxSelected>>", change_language)
     connect_button.configure(command=connect_bluestacks)
     start_button.configure(command=start_agent)
     stop_button.configure(command=stop_agent)
@@ -1106,22 +1208,24 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
         teleport_from_bag_var,
         fast_var,
         randomize_var,
+        formation_var,
         visit_city_var,
+        pan_map_var,
         hits_var,
         cost_var,
-        distance_var,
         max_hunts_var,
         max_teleports_var,
         daily_goal_var,
         max_searches_var,
     ):
         variable.trace_add("write", update_restart_state)
+    distance_combo.bind("<<ComboboxSelected>>", update_restart_state)
     daily_goal_var.trace_add("write", update_limit_input_states)
     level_var.trace_add("write", change_level)
     for variable in (hits_var, cost_var, max_hunts_var, max_teleports_var, daily_goal_var):
         variable.trace_add("write", refresh_limits)
     update_limit_input_states()
-    refresh_limits()
+    refresh_language()
     root.protocol("WM_DELETE_WINDOW", request_close)
     root.update_idletasks()
     width = max(980, root.winfo_reqwidth())

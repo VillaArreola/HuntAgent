@@ -1,6 +1,6 @@
 # Hunt Agent
 
-**v1.2.0 · Windows x64 · BlueStacks 5**
+**v1.3.2 · Windows x64 · BlueStacks 5**
 
 Hunt Agent automatiza la caza de monstruos de nivel 1 a 6 en **Call of Spartan** usando una instancia local de BlueStacks 5. **La caza requiere supervisión.** Si el agente pide una intervención, revisa el juego y usa **Continuar** o **Volver al mapa**. Si se detiene por completo, corrige el problema antes de reiniciar.
 
@@ -8,14 +8,16 @@ Desde el panel puedes elegir el nivel, limitar la distancia y los teletransporte
 
 *Hunt Agent is a Call of Spartan auto hunt bot for BlueStacks 5. It hunts level 1–6 monsters under player supervision.*
 
+*To switch to English, select **English** from the **Idioma** menu at the top right. Hunt Agent remembers your choice. [View the English panel with an 18 km limit](docs/hunt-agent-en.png).*
+
 ![Panel de Hunt Agent durante una sesión simulada de nivel 5](docs/hunt-agent.png)
 
-*Sesión de ejemplo con datos simulados.*
+*Sesión de ejemplo con datos simulados en la versión 1.3.1. La [versión 1.3.2](docs/hunt-agent-en.png) añade el selector de idioma junto a Conectar BlueStacks.*
 
 ## Primera caza
 
-1. Extrae todo el contenido de `HuntAgent-v1.2.0-Windows.zip` en una carpeta donde puedas escribir. Conserva la carpeta **tesseract** junto al ejecutable.
-2. Prepara BlueStacks con los ajustes de la tabla. Abre el juego en el mapa, sin diálogos pendientes.
+1. Extrae todo el contenido de `HuntAgent-v1.3.2-Windows.zip` en una carpeta donde puedas escribir. Conserva la carpeta **tesseract** junto al ejecutable.
+2. Sigue la [guía visual de BlueStacks](#guía-visual-de-bluestacks). Abre el juego en el mapa, sin diálogos pendientes.
 3. Abre **HuntAgent.exe**. El panel espera a que pulses **Iniciar caza**. El ejecutable incluye Python y las 32 plantillas de reconocimiento.
 4. Para probar una sola marcha, usa **Meta diaria 0**, **Marchas 1** en *Límites y herramientas* y **Tope RTP 0**. Revisa el nivel, las tropas y el coste antes de iniciar. La prueba puede gastar lanzas si encuentra un objetivo válido.
 5. Usa **Detener seguro** para terminar. Evita controlar la misma instancia desde dos programas a la vez.
@@ -23,7 +25,7 @@ Desde el panel puedes elegir el nivel, limitar la distancia y los teletransporte
 | Requisito | Configuración prevista |
 | --- | --- |
 | Windows 10 u 11 | 64 bits |
-| BlueStacks 5 | Resolución vertical de **1080 × 1920** en Android |
+| BlueStacks 5 | Pantalla **1920 × 1080** en horizontal a **240 DPI**. Captura del juego en vertical de **1080 × 1920**. |
 | ADB local habilitado | Puerto preferido 5555 con `C:\Program Files\BlueStacks_nxt\HD-Adb.exe` |
 | Tesseract OCR en inglés | Incluido en el ZIP. Se prueba con una muestra antes de cazar. |
 
@@ -31,7 +33,34 @@ Si 5555 no responde, el agente consulta los puertos locales de `C:\ProgramData\B
 
 La automatización realiza acciones reales en tu cuenta al iniciar la caza. Revisa las reglas del juego y mantén ADB accesible solo desde tu equipo.
 
+## Guía visual de BlueStacks
+
+Abre **Settings** en la instancia que vas a usar. Estas tres capturas muestran la configuración del equipo de referencia.
+
+### 1. Pantalla
+
+En **Display**, selecciona **Landscape**, **1920 × 1080** y **240 DPI (Medium)**. La captura muestra el cursor de BlueStacks y la escala de interfaz al **100 %**. Guarda los cambios y reinicia BlueStacks si te lo pide.
+
+![Display con resolución horizontal de 1920 × 1080, densidad de 240 DPI y escala al 100 %](assets/Display_resolution.png)
+
+### 2. Perfil de teléfono
+
+En **Phone**, el equipo de referencia usa **Choose a predefined profile → Samsung Galaxy S22** y **Network provider → TMOBILE**. BlueStacks advierte que cambiar el perfil elimina datos del sistema Android. Si tu instancia ya funciona, puedes conservar su perfil.
+
+![Phone con el perfil Samsung Galaxy S22 y el proveedor TMOBILE](assets/Phone_setting.png)
+
+### 3. Conexión ADB
+
+En **Advanced**, activa **Android Debug Bridge (ADB)**. En la captura aparece **127.0.0.1:5555**. Si tu instancia muestra otro puerto, compruébalo con **Conectar BlueStacks**. Las dos opciones de **Input debugging** están activadas en el ejemplo y sirven para visualizar los toques y la posición del puntero.
+
+![Advanced con ADB en 127.0.0.1:5555 y las dos opciones de depuración de entrada activadas](assets/ADB_setting.png)
+
+**Comprueba la orientación antes de cazar.** Con Call of Spartan abierto en el mapa y el agente detenido, pulsa **Límites y herramientas → Captura**. Revisa el PNG en `capturas_caza/manual/`. Aunque la pantalla base de BlueStacks esté en horizontal, la imagen que recibe el agente debe medir **1080 píxeles de ancho por 1920 de alto**.
+
 ## Cómo configurar una sesión
+
+- **Idioma / Language**. Elige **Español** o **English** en la esquina superior derecha. El cambio es inmediato y se conserva al cerrar. El idioma del juego y el OCR se mantienen igual.
+- **Distancia / Distance**. Elige **Sin filtro**, **10 km**, **15 km**, **18 km** o **20 km**. El límite incluye el valor elegido. Con 15 km, un objetivo a 15 km pasa el filtro y uno a 16 km se descarta. Si el OCR no puede leer la distancia, el agente considera que el objetivo está cerca.
 
 - **Radar**. Si el nivel ya coincide, la barra queda intacta. Para cambiarlo, el agente toca la posición del nivel y comprueba el resultado. Puede hacer un segundo toque de corrección. Si el nivel sigue sin confirmarse, se detiene antes de buscar.
 - **Rápido**. Agiliza los toques y el reconocimiento de pantallas. El tiempo de marcha depende del juego. Si las transiciones del emulador son lentas, prueba **Clásico**.
@@ -51,10 +80,20 @@ Por ejemplo, para 100 bajas de nivel 5 a 3 golpes de 5,194 lanzas necesitas **1,
 
 ## Opciones de navegación
 
-En la pestaña **Caza** puedes activar estas opciones por separado en modo Rápido o Clásico. Ambas empiezan desactivadas, también al cargar un perfil anterior. Guarda el perfil para conservarlas. Si modificas una sesión en curso, usa **Reiniciar** para aplicar los cambios.
+En **Caza** puedes activar cuatro opciones por separado en modo Rápido o Clásico. Todas empiezan desactivadas. Los perfiles de la versión 1.2 con la variación habilitada activan las dos primeras. El movimiento exterior requiere activación explícita. Guarda el perfil para conservar los ajustes y usa **Reiniciar** para aplicarlos durante una sesión.
 
-- **Variar clics y tiempos** (`--randomize-actions`) desplaza cada toque permitido hasta 3 píxeles por eje y añade de 0 a 80 ms a la espera calculada. Se aplica a la lupa, Buscar, la ficha del monstruo y la navegación por la ciudad y la mochila. El nivel, los ataques y las confirmaciones de gasto conservan sus puntos exactos. Con `--debug` el registro incluye el punto y la espera adicional.
-- **Visitar ciudad en marcha** (`--visit-city`) da un 25 % de probabilidad de visita por marcha propia mientras el agente espera tropas. Solo entra si detecta la marcha activa y el botón **Go Home**. En la mitad de las visitas desplaza la vista 80 píxeles dentro de la ciudad. Si no reconoce **Kingdom** en inglés, interrumpe la caza. Al volver al mapa exige dos lecturas de cola libre. Una visita puede retrasar la siguiente búsqueda si las tropas regresan mientras el agente está dentro de la ciudad.
+Las cuatro opciones comparten **un intervalo aleatorio de 3 a 10 marchas confirmadas**. Al cumplirse el intervalo, el agente elige una sola opción entre las activadas y sortea el siguiente intervalo. Por ejemplo, si salen 3, 5 y 10, las selecciones ocurren tras las marchas 3, 8 y 18. Las búsquedas fallidas, los teletransportes y las marchas de otras sesiones no cuentan. Cada sesión empieza de cero.
+
+| Opción | Cuándo se aplica si sale elegida | Qué cambia |
+| --- | --- | --- |
+| Variar toques (`--randomize-actions`) | Siguiente búsqueda | Hasta 3 píxeles por eje en un único toque de la lupa, Buscar o la ficha del monstruo. |
+| Pausa en formación (`--vary-formation`) | Siguiente intento de ataque | De 0 a 80 ms adicionales antes de comprobar la selección de equipo. |
+| Visitar ciudad en marcha (`--visit-city`) | Durante la espera de esa marcha | Entra y sale sin mover la vista interior. |
+| Mover mapa exterior (`--pan-map`) | Durante la espera de esa marcha | Desplaza el mapa exterior 80 píxeles hacia la izquierda o la derecha. |
+
+Si falta la pantalla necesaria, se omite la opción sin acumularla ni sustituirla. Para visitar la ciudad o mover el mapa se requiere una marcha activa y **Go Home** disponible. Se conservan los puntos exactos del radar y de las confirmaciones de gasto, las dos comprobaciones de cola libre y el refresco independiente para marchas atascadas.
+
+Después de reconocer **Kingdom**, la visita añade de 0 a 80 ms antes de tocar la salida. La carga y la comprobación visual llevan tiempo adicional. Si aparece una promoción reconocida, se toca fuera del anuncio. El agente comprueba la pantalla antes de repetir el toque y pide intervención si no puede confirmar el regreso. Si las tropas regresan durante la visita, la próxima búsqueda puede demorarse.
 
 ## Capturas, privacidad y actualizaciones
 
@@ -62,7 +101,7 @@ En [Límites y herramientas](docs/almacenamiento.png) puedes ver el espacio ocup
 
 | Datos junto al ejecutable | Uso |
 | --- | --- |
-| `perfiles_caza.json` y `preferencias.json` | Perfiles y preferencia de capturas |
+| `perfiles_caza.json` y `preferencias.json` | Perfiles, idioma del panel y preferencia de capturas |
 | `registro_caza.csv` y `registro_errores.csv` | Estadísticas e historial de errores |
 | `capturas_caza/manual/` | Imágenes guardadas con el botón Captura |
 | `logs/` | Diagnóstico con rotación de hasta tres archivos de 5 MiB, incluido el activo |

@@ -1,9 +1,13 @@
-Hunt Agent 1.2.0  |  Windows 10 y 11 de 64 bits
+Hunt Agent 1.3.2  |  Windows 10 y 11 de 64 bits
+
+For English, select English in the Idioma menu at the top right.
+Consulta README.md para ver la guía visual de BlueStacks.
 
 1. Extrae el ZIP en una carpeta de usuario con permiso de escritura.
    No ejecutes la aplicación directamente desde el comprimido.
 2. Requisitos
-   BlueStacks 5 con ADB local habilitado y resolución 1080 × 1920.
+   BlueStacks 5 con ADB local, Landscape 1920 × 1080 y 240 DPI.
+   La captura del juego en vertical debe medir 1080 × 1920.
    C:\Program Files\BlueStacks_nxt\HD-Adb.exe
    Conserva la carpeta tesseract junto al EXE. Incluye el OCR inglés.
    Hunt Agent prueba primero 5555. Si falla, lee los puertos de BlueStacks.
@@ -11,6 +15,7 @@ Hunt Agent 1.2.0  |  Windows 10 y 11 de 64 bits
 3. Deja el juego en el mapa y abre HuntAgent.exe. El panel espera tu orden.
    Las plantillas están integradas. No necesitas Python ni carpetas de imágenes.
 4. Comprueba el nivel, los filtros, los golpes por baja y las lanzas por golpe.
+   En Distancia puedes elegir Sin filtro, 10 km, 15 km, 18 km o 20 km.
    Para probar una marcha, usa meta 0, una marcha y tope RTP 0.
 5. Al pulsar Iniciar caza, el bot controla la instancia mediante ADB.
    Las bajas y el gasto son estimaciones. Con meta diaria, el tope RTP Auto
@@ -19,11 +24,17 @@ Hunt Agent 1.2.0  |  Windows 10 y 11 de 64 bits
 
 Radar y opciones de caza
 El radar usa toques directos. Si el nivel no se confirma, revisa la lupa.
-Ambas opciones son independientes y vienen desactivadas.
-  Variar clics y tiempos añade hasta 3 px por eje y 80 ms a la navegación.
-  Visitar ciudad en marcha permite una visita ocasional y un movimiento breve
-  dentro de la ciudad. Requiere el botón Kingdom en inglés. Puede retrasar
-  unos segundos la siguiente búsqueda si las tropas regresan durante la visita.
+Cada 3 a 10 marchas confirmadas se elige una sola opción de las activadas.
+El intervalo se sortea de nuevo tras cada elección. Si falta la pantalla
+necesaria, se omite la acción. Cada sesión comienza con el contador en cero.
+  Variar toques cambia un toque de búsqueda hasta 3 px por eje.
+  Pausa en formación añade de 0 a 80 ms al abrir la selección de equipo.
+  Visitar ciudad en marcha entra y vuelve al mapa sin desplazar la ciudad.
+  Mover mapa exterior hace un desplazamiento corto fuera de la ciudad.
+Durante una marcha puede ocurrir una visita, un movimiento o ninguno.
+La visita requiere Kingdom en inglés. Si se reconoce un pack, se toca el
+margen y se comprueba la pantalla antes de salir. Si las tropas vuelven
+durante la visita, la siguiente búsqueda puede tardar unos segundos más.
 Guarda el perfil para conservar tus preferencias.
 
 Estadísticas

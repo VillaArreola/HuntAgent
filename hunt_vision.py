@@ -463,11 +463,23 @@ class Vision:
         )
         return active, timer_score, icon_score
 
-    def kingdom_button_visible(self, image: np.ndarray) -> bool:
+    def exterior_ready(self, image: np.ndarray) -> bool:
+        """Go Home debe estar activo, sin la lupa ni una ventana encima."""
+        home = self._active_button(image, "go_home_label", (0, 1780, 210, 1920))
+        return bool(home and home.score >= 0.90
+                    and not self.find(image, "search_button", self.config.search_button_roi)
+                    and not self.find(image, "attack_button", self.config.attack_button_roi))
+
+    def kingdom_button_visible(self, image: np.ndarray, *, dimmed: bool = False) -> bool:
         """Confirma el botón de regreso sin confundir una ventana con la ciudad."""
         if self.map_visible(image):
             return False
         label = image[1874:1919, 8:180]
+        if dimmed:
+            peak = float(np.percentile(label, 99))
+            if not 35 <= peak <= 195:
+                return False
+            label = cv2.convertScaleAbs(label, alpha=255 / peak)
         mask = cv2.inRange(label, (160, 185, 185), (255, 255, 255))
         enlarged = cv2.resize(255 - mask, None, fx=2, fy=2)
         crop = cv2.copyMakeBorder(enlarged, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255)
@@ -476,6 +488,19 @@ class Vision:
         except (RuntimeError, OSError):
             return False
         return text.strip().casefold() == "kingdom"
+
+    def city_pack_visible(self, image: np.ndarray) -> bool:
+        """Tocar fuera solo si se reconoce la oferta y Kingdom queda detrás."""
+        if not self.kingdom_button_visible(image, dimmed=True):
+            return False
+        try:
+            offer = pytesseract.image_to_string(
+                image[210:1710, 80:1000], config="--psm 11", timeout=3,
+            ).casefold()
+        except (RuntimeError, OSError):
+            return False
+        return bool(re.search(r"\b(?:pack|bundle|special offer|limited offer|recharge)\b", offer)
+                    or re.search(r"[$€£]\s*\d+[.,]\d{2}\b", offer))
 
     def map_visible(self, image: np.ndarray) -> bool:
         # La mochila tambien aparece dentro de la ciudad, por lo que no puede

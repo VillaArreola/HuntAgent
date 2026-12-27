@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import stat
@@ -13,25 +12,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from hunt_preferences import captures_enabled, set_captures_enabled
+
 LOGGER = logging.getLogger("hunt_agent")
 KEEP = {"error": 10, "debug": 20}
-
-
-def captures_enabled(path: Path) -> bool:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return isinstance(data, dict) and data.get("automatic_captures") is True
-    except FileNotFoundError:
-        return True
-    except (ValueError, OSError):
-        LOGGER.warning("Preferencias ilegibles. Capturas automáticas desactivadas.")
-        return False
-
-
-def set_captures_enabled(path: Path, enabled: bool) -> None:
-    temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps({"automatic_captures": enabled}), encoding="utf-8")
-    temp.replace(path)
 
 
 # Los nombres anteriores no llevaban microsegundos ni el prefijo debug.

@@ -22,7 +22,7 @@ PROFILE_FIELDS = {
 
 def valid_fields(values: dict[str, object]) -> bool:
     required = PROFILE_FIELDS - {"teleport_from_bag"}
-    flags = {"randomize_actions", "visit_city"}
+    flags = {"randomize_actions", "vary_formation", "visit_city", "pan_map"}
     optional = {"hits_per_monster", "spear_cost"} | flags
     return (required <= set(values) <= PROFILE_FIELDS | optional
             and all(isinstance(values.get(flag, False), bool) for flag in flags))
