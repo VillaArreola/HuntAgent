@@ -1,5 +1,7 @@
 # Hunt Agent
 
+[English guide](README-EN.md) · [English quick start](README-EN.txt) · [Guía rápida en español](LEEME.txt)
+
 **v1.3.3 · Windows x64 · BlueStacks 5**
 
 Hunt Agent automatiza la caza de monstruos de nivel 1 a 6 en **Call of Spartan** usando una instancia local de BlueStacks 5. **La caza requiere supervisión.** Si el agente pide una intervención, revisa el juego y usa **Continuar** o **Volver al mapa**. Si se detiene por completo, corrige el problema antes de reiniciar.
@@ -10,17 +12,19 @@ Desde el panel puedes elegir el nivel, limitar la distancia y los teletransporte
 
 *To switch to English, select **English** from the **Idioma** menu at the top right. Hunt Agent remembers your choice. [View the English panel with an 18 km limit](docs/hunt-agent-en.png).*
 
-![Panel de Hunt Agent durante una sesión simulada de nivel 5](docs/hunt-agent.png)
-
-*Sesión de ejemplo con datos simulados.*
-
 ## Primera caza
 
-1. Extrae todo el contenido de `HuntAgent-v1.3.3-Windows.zip` en una carpeta donde puedas escribir. Conserva la carpeta **tesseract** junto al ejecutable.
-2. Sigue la [guía visual de BlueStacks](#guía-visual-de-bluestacks). Abre el juego en el mapa, sin diálogos pendientes.
-3. Abre **HuntAgent.exe**. El panel espera a que pulses **Iniciar caza**. El ejecutable incluye Python y las 32 plantillas de reconocimiento.
-4. Para probar una sola marcha, usa **Meta diaria 0**, **Marchas 1** en *Límites y herramientas* y **Tope RTP 0**. Revisa el nivel, las tropas y el coste antes de iniciar. La prueba puede gastar lanzas si encuentra un objetivo válido.
-5. Usa **Detener seguro** para terminar. Evita controlar la misma instancia desde dos programas a la vez.
+**Solo tienes que abrir `HuntAgent.exe`.** El ZIP incluye Python, las 32 plantillas y Tesseract. No necesitas instalar nada adicional ni abrir ningún archivo dentro de `tesseract`.
+
+1. Haz clic derecho en `HuntAgent-v1.3.3-Windows.zip` y elige **Extraer todo**. Elige una carpeta donde puedas escribir y deja la carpeta `tesseract` junto a `HuntAgent.exe`.
+2. Abre BlueStacks 5 con ADB activado. Sigue la [guía visual de BlueStacks](#guía-visual-de-bluestacks). Deja Call of Spartan en inglés, en el mapa y sin ventanas superpuestas. Para la primera prueba, abre solo la instancia que quieras usar.
+3. En la carpeta extraída, haz doble clic en **HuntAgent.exe**. El panel espera tu orden. Para comprobar la conexión sin iniciar una caza, pulsa **Conectar BlueStacks** y revisa el puerto.
+4. Para probar como máximo una marcha, configura **Meta diaria 0** y **Tope RTP 0** en **Caza**. En **Límites y herramientas**, configura **Marchas 1**. Revisa el nivel y las tropas. La prueba puede gastar lanzas y usar objetos de lanzas del inventario.
+5. Pulsa **Iniciar caza**. Hunt Agent conecta ADB y comprueba automáticamente Tesseract y las plantillas antes de cazar. Supervisa el juego y pulsa **Detener seguro** para terminar. Evita controlar la misma instancia desde dos programas a la vez.
+
+![Panel de Hunt Agent durante una sesión simulada de nivel 5](docs/hunt-agent.png)
+
+*Sesión de ejemplo con datos simulados. La captura muestra una meta de 100, distinta de la prueba de una marcha.*
 
 | Requisito | Configuración prevista |
 | --- | --- |
@@ -112,7 +116,7 @@ Para actualizar, cierra Hunt Agent y extrae el ZIP completo en la misma carpeta.
 
 ## Preguntas frecuentes
 
-**¿El panel indica que ADB está desconectado?** Comprueba que BlueStacks está abierto y que ADB está habilitado. Pulsa **Conectar BlueStacks** y revisa que el puerto corresponda a tu instancia.
+**¿El panel indica que ADB está desconectado?** Comprueba que BlueStacks está abierto, que ADB está habilitado y que existe `C:\Program Files\BlueStacks_nxt\HD-Adb.exe`. Hunt Agent busca el programa en esa ruta fija. Pulsa **Conectar BlueStacks** y revisa que el puerto corresponda a tu instancia.
 
 **¿Falla la comprobación de OCR?** Extrae de nuevo la carpeta **tesseract** completa. Si falta o falla, Hunt Agent también prueba `C:\Program Files\Tesseract-OCR\tesseract.exe` con su modelo inglés.
 
@@ -121,6 +125,8 @@ Para actualizar, cierra Hunt Agent y extrae el ZIP completo en la misma carpeta.
 **¿Por qué aparece “Retirada” en un error?** La imagen ya se eliminó por la política de almacenamiento. El registro de texto sigue disponible.
 
 ## Desarrollo y compilación
+
+Esta sección es para quienes quieran modificar el código o crear el ZIP. Si descargaste el ZIP de Windows, ya tienes lo necesario.
 
 Entorno probado con Python 3.14 de 64 bits y PowerShell en Windows. Desde la raíz del proyecto ejecuta
 

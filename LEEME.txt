@@ -1,7 +1,10 @@
 Hunt Agent 1.3.3  |  Windows 10 y 11 de 64 bits
 
-For English, select English in the Idioma menu at the top right.
+English quick start: README-EN.txt. Full English guide: README-EN.md.
 Consulta README.md para ver la guía visual de BlueStacks.
+
+Abre solo HuntAgent.exe. No necesitas instalar Python ni Tesseract.
+Deja la carpeta tesseract junto al ejecutable. No abras nada dentro de ella.
 
 1. Extrae el ZIP en una carpeta de usuario con permiso de escritura.
    No ejecutes la aplicación directamente desde el comprimido.
@@ -12,12 +15,15 @@ Consulta README.md para ver la guía visual de BlueStacks.
    Conserva la carpeta tesseract junto al EXE. Incluye el OCR inglés.
    Hunt Agent prueba primero 5555. Si falla, lee los puertos de BlueStacks.
    Si responden varias alternativas, elige el puerto de la cuenta correcta.
-3. Deja el juego en el mapa y abre HuntAgent.exe. El panel espera tu orden.
-   Las plantillas están integradas. No necesitas Python ni carpetas de imágenes.
+3. Deja Call of Spartan en inglés, en el mapa y sin ventanas superpuestas.
+   Haz doble clic en HuntAgent.exe. El panel espera tu orden.
+   Conectar BlueStacks permite comprobar la conexión sin empezar a cazar.
 4. Comprueba el nivel, los filtros, los golpes por baja y las lanzas por golpe.
    En Distancia puedes elegir Sin filtro, 10 km, 15 km, 18 km o 20 km.
-   Para probar una marcha, usa meta 0, una marcha y tope RTP 0.
-5. Al pulsar Iniciar caza, el bot controla la instancia mediante ADB.
+   Para probar como máximo una marcha, usa Meta diaria 0 y Tope RTP 0.
+   En Límites y herramientas, selecciona Marchas 1.
+5. Iniciar caza conecta ADB y comprueba Tesseract automáticamente.
+   Supervisa el juego. La prueba puede gastar lanzas y objetos de lanzas.
    Las bajas y el gasto son estimaciones. Con meta diaria, el tope RTP Auto
    equivale a meta por golpes. Escribe 0 para impedir teletransportes.
    Usa Detener seguro al terminar. No abras dos instancias a la vez.

@@ -17,10 +17,13 @@ try {
     $files = [ordered]@{
         'HuntAgent.exe' = "$PSScriptRoot\HuntAgent.exe"
         'LEEME.txt' = "$PSScriptRoot\LEEME.txt"
+        'README-EN.txt' = "$PSScriptRoot\README-EN.txt"
         'README.md' = "$PSScriptRoot\README.md"
+        'README-EN.md' = "$PSScriptRoot\README-EN.md"
         'docs/hunt-agent.png' = "$PSScriptRoot\docs\hunt-agent.png"
         'docs/hunt-agent-en.png' = "$PSScriptRoot\docs\hunt-agent-en.png"
         'docs/almacenamiento.png' = "$PSScriptRoot\docs\almacenamiento.png"
+        'docs/limits-en.png' = "$PSScriptRoot\docs\limits-en.png"
         'assets/Display_resolution.png' = "$PSScriptRoot\assets\Display_resolution.png"
         'assets/Phone_setting.png' = "$PSScriptRoot\assets\Phone_setting.png"
         'assets/ADB_setting.png' = "$PSScriptRoot\assets\ADB_setting.png"

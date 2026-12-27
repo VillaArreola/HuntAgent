@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,15 +23,22 @@ def check(package: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="hunt release ") as temp:
         root = Path(temp) / "Caza portable"
         with zipfile.ZipFile(package) as archive:
-            guide = ["README.md", "docs/hunt-agent.png", "docs/hunt-agent-en.png", "docs/almacenamiento.png",
-                     "assets/Display_resolution.png", "assets/Phone_setting.png", "assets/ADB_setting.png"]
-            files = ["HuntAgent.exe", "LEEME.txt", *guide] + [f"tesseract/{name}" for name in ocr]
+            guides = {"README.md": ("LEEME.txt", "docs/hunt-agent.png", "docs/almacenamiento.png"),
+                      "README-EN.md": ("README-EN.txt", "docs/hunt-agent-en.png", "docs/limits-en.png")}
+            setup = {"assets/Display_resolution.png", "assets/Phone_setting.png", "assets/ADB_setting.png"}
+            docs = set(guides).union(setup, *guides.values())
+            files = ["HuntAgent.exe", *docs] + [f"tesseract/{name}" for name in ocr]
             if sorted(archive.namelist()) != sorted(files) or archive.testzip():
                 raise RuntimeError("Contenido inesperado en el ZIP")
-            readme = archive.read("README.md").decode("utf-8")
-            for image in guide[1:]:
-                if f"({image})" not in readme or archive.read(image) != (assets.parent / image).read_bytes():
-                    raise RuntimeError(f"Imagen de la guía incorrecta o sin enlace: {image}")
+            for name in docs:
+                if archive.read(name) != (assets.parent / name).read_bytes():
+                    raise RuntimeError(f"Documentación incorrecta en el ZIP: {name}")
+            for name, resources in guides.items():
+                readme = archive.read(name).decode("utf-8")
+                links = set(re.findall(r"\]\(([^)#]+)", readme))
+                required = setup.union(resources, set(guides) - {name})
+                if required - links or links - docs:
+                    raise RuntimeError(f"Enlaces incorrectos en {name}: {(required - links) | (links - docs)}")
             for name, expected_hash in ocr.items():
                 if hashlib.sha256(archive.read(f"tesseract/{name}")).hexdigest() != expected_hash:
                     raise RuntimeError(f"Archivo OCR incorrecto: {name}")
