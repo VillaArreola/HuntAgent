@@ -345,10 +345,8 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     tools.grid(row=2, column=0, columnspan=4, sticky="ew")
     diagnostic_button = ttk.Button(tools, textvariable=caption("Captura"))
     errors_button = ttk.Button(tools, textvariable=caption("Ver errores"))
-    clear_button = ttk.Button(tools, textvariable=caption("Borrar registros"))
     diagnostic_button.pack(side="left")
     errors_button.pack(side="left", padx=6)
-    clear_button.pack(side="right")
     captures = CaptureStore(CONFIG.captures_dir)
     auto_var = tk.BooleanVar(value=not args.no_captures and captures_enabled(CONFIG.preferences_path))
     size_var = tk.StringVar()
@@ -441,9 +439,10 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
     start_button = ttk.Button(buttons, textvariable=caption("Iniciar caza"), style="Start.TButton")
     stop_button = ttk.Button(buttons, textvariable=caption("Detener seguro"), style="Stop.TButton", state="disabled")
     restart_button = ttk.Button(buttons, textvariable=caption("Reiniciar"), state="disabled")
+    clear_button = ttk.Button(buttons, textvariable=caption("Borrar registros"))
     continue_button = ttk.Button(buttons, textvariable=caption("Continuar"), state="disabled")
     recover_button = ttk.Button(buttons, textvariable=caption("Volver al mapa"), state="disabled")
-    for button in (start_button, stop_button, restart_button):
+    for button in (start_button, stop_button, restart_button, clear_button):
         button.pack(side="left", padx=(0, 8))
     recover_button.pack(side="right")
     continue_button.pack(side="right", padx=8)
@@ -988,6 +987,7 @@ def run_control_panel(args: argparse.Namespace, agent_factory: AgentFactory) -> 
             tr("Se eliminará todo el historial de caza y el conteo volverá a cero.\n\n"
                "Los logs y las capturas no se borrarán. Esta acción no se puede deshacer.\n\n"
                "¿Deseas continuar?"),
+            default=messagebox.NO,
             parent=root,
         )
         if not confirmed:

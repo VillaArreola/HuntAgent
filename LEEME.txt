@@ -1,4 +1,4 @@
-Hunt Agent 1.3.2  |  Windows 10 y 11 de 64 bits
+Hunt Agent 1.3.3  |  Windows 10 y 11 de 64 bits
 
 For English, select English in the Idioma menu at the top right.
 Consulta README.md para ver la guía visual de BlueStacks.
@@ -38,12 +38,15 @@ durante la visita, la siguiente búsqueda puede tardar unos segundos más.
 Guarda el perfil para conservar tus preferencias.
 
 Estadísticas
-El presupuesto indica las lanzas y los stacks completos de 50,000 para la
-meta y lo que falta. Con meta 0 usa el límite de marchas. No resta inventario.
+El presupuesto muestra los stacks de 50,000 sin redondear, tanto para la
+meta como para el saldo pendiente. Por ejemplo, 27.8 stacks equivalen a 27
+stacks y 40,000 lanzas. Con meta 0 usa el límite de marchas. No resta inventario.
 Tiempo activo incluye las marchas y se pausa durante una intervención manual.
 Cada sesión empieza en cero. El tiempo restante se estima tras dos bajas.
 
 Datos locales
+Con la caza detenida, Borrar registros está junto a Reiniciar. Al confirmar
+se borra el historial de caza de todos los perfiles de la carpeta.
 En Límites y herramientas puedes desactivar o limpiar las capturas automáticas.
 Se conservan hasta 10 errores y 20 capturas de depuración. Las capturas
 manuales se guardan aparte. El historial de errores conserva el texto.

@@ -10,7 +10,7 @@ ROOT_DIR = (
     if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent
 )
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 # PyInstaller sitúa los recursos empaquetados junto al módulo, no al ejecutable.
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 HUNT_LOG_DIR = ROOT_DIR / "logs"

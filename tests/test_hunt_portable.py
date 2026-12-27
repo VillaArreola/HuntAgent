@@ -22,10 +22,12 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(spear_budget(100, 3, 5194, 40, (2, 1), 1, 0).remaining, 934920)
         self.assertEqual(spear_budget(100, 3, 5194, 101, (3, 1), 1, 0).remaining, 0)
 
-    def test_stack_rounding(self):
-        for cost, count in ((0, 0), (1, 1), (1300000, 26), (1300001, 27),
-                            (1558200, 32), (934920, 19)):
-            self.assertEqual(SpearBudget.stacks(cost), count)
+    def test_exact_stack_display(self):
+        for cost, count in ((0, "0"), (1, "0.00002"), (49_999, "0.99998"),
+                            (1_300_000, "26"), (1_300_001, "26.00002"), (1_390_000, "27.8"),
+                            (1_558_200, "31.164"), (934_920, "18.6984")):
+            with self.subTest(spears=cost):
+                self.assertEqual(f"{SpearBudget.stacks(cost):,}", count)
 
     def test_marches_and_missing_cost(self):
         self.assertEqual(spear_budget(0, 3, 5000, 8, (3, 2), 10, 4), SpearBudget(50000, 30000))

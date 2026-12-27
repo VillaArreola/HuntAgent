@@ -1,6 +1,7 @@
 """Presupuesto de lanzas y tiempo activo de una sola sesión."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 from time import monotonic
 
 
@@ -10,8 +11,8 @@ class SpearBudget:
     remaining: int
 
     @staticmethod
-    def stacks(spears: int) -> int:
-        return (spears + 49_999) // 50_000
+    def stacks(spears: int) -> Decimal:
+        return Decimal(spears) / 50_000
 
 
 def spear_budget(goal: int, hits: int, cost: int, kills: int,

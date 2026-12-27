@@ -1,6 +1,6 @@
 # Hunt Agent
 
-**v1.3.2 · Windows x64 · BlueStacks 5**
+**v1.3.3 · Windows x64 · BlueStacks 5**
 
 Hunt Agent automatiza la caza de monstruos de nivel 1 a 6 en **Call of Spartan** usando una instancia local de BlueStacks 5. **La caza requiere supervisión.** Si el agente pide una intervención, revisa el juego y usa **Continuar** o **Volver al mapa**. Si se detiene por completo, corrige el problema antes de reiniciar.
 
@@ -12,11 +12,11 @@ Desde el panel puedes elegir el nivel, limitar la distancia y los teletransporte
 
 ![Panel de Hunt Agent durante una sesión simulada de nivel 5](docs/hunt-agent.png)
 
-*Sesión de ejemplo con datos simulados en la versión 1.3.1. La [versión 1.3.2](docs/hunt-agent-en.png) añade el selector de idioma junto a Conectar BlueStacks.*
+*Sesión de ejemplo con datos simulados.*
 
 ## Primera caza
 
-1. Extrae todo el contenido de `HuntAgent-v1.3.2-Windows.zip` en una carpeta donde puedas escribir. Conserva la carpeta **tesseract** junto al ejecutable.
+1. Extrae todo el contenido de `HuntAgent-v1.3.3-Windows.zip` en una carpeta donde puedas escribir. Conserva la carpeta **tesseract** junto al ejecutable.
 2. Sigue la [guía visual de BlueStacks](#guía-visual-de-bluestacks). Abre el juego en el mapa, sin diálogos pendientes.
 3. Abre **HuntAgent.exe**. El panel espera a que pulses **Iniciar caza**. El ejecutable incluye Python y las 32 plantillas de reconocimiento.
 4. Para probar una sola marcha, usa **Meta diaria 0**, **Marchas 1** en *Límites y herramientas* y **Tope RTP 0**. Revisa el nivel, las tropas y el coste antes de iniciar. La prueba puede gastar lanzas si encuentra un objetivo válido.
@@ -67,10 +67,10 @@ En **Advanced**, activa **Android Debug Bridge (ADB)**. En la captura aparece **
 - **Meta diaria**. Con una meta positiva tienen prioridad las bajas estimadas del nivel elegido. Se omiten los topes de marchas y búsquedas. Con meta 0 vuelven a aplicarse ambos. El contador usa el día local y se comparte entre los perfiles de la misma carpeta.
 - **Tope RTP**. Limita los teletransportes aleatorios por sesión incluso con meta diaria. Con meta positiva, *Auto* permite hasta la meta multiplicada por los golpes por baja. Escribe **0** para impedir su consumo.
 - **Estadísticas**. El gasto estimado suma las lanzas configuradas por marcha confirmada. Las bajas se estiman a partir de los golpes indicados y el promedio de tiempo depende de las bajas estimadas. Ajusta los valores si cambia tu daño.
-- **Presupuesto**. Multiplica la meta por los golpes por baja y las lanzas por golpe. La fila **Pendiente** descuenta bajas de hoy del nivel elegido y golpes parciales compatibles. Con meta 0 usa el límite de marchas de la sesión. Los stacks de 50,000 se redondean hacia arriba y el cálculo ignora el inventario disponible. Un coste de 0 desactiva la estimación.
+- **Presupuesto**. Multiplica la meta por los golpes por baja y las lanzas por golpe. La fila **Pendiente** descuenta bajas de hoy del nivel elegido y golpes parciales compatibles. Con meta 0 usa el límite de marchas de la sesión. Ambas filas muestran la cantidad exacta de stacks de 50,000 lanzas. Por ejemplo, **27.8 stacks** equivalen a 27 stacks completos y 40,000 lanzas adicionales. El cálculo ignora el inventario disponible. Un coste de 0 desactiva la estimación.
 - **Tiempo activo**. Cuenta el tiempo de la sesión, incluidos los viajes de las tropas. Se pausa durante las intervenciones manuales, se congela al terminar y vuelve a cero al iniciar otra caza. El promedio y la estimación restante aparecen a partir de la segunda baja.
 
-Por ejemplo, para 100 bajas de nivel 5 a 3 golpes de 5,194 lanzas necesitas **1,558,200 lanzas (32 stacks)**. Tras 40 bajas completas quedan **934,920 lanzas (19 stacks)**.
+Por ejemplo, para 100 bajas de nivel 5 a 3 golpes de 5,194 lanzas necesitas **1,558,200 lanzas (31.164 stacks)**. Tras 40 bajas completas quedan **934,920 lanzas (18.6984 stacks)**.
 
 | Ejemplo | Golpes por baja | Lanzas por golpe | Gasto estimado por baja |
 | --- | ---: | ---: | ---: |
@@ -96,6 +96,8 @@ Si falta la pantalla necesaria, se omite la opción sin acumularla ni sustituirl
 Después de reconocer **Kingdom**, la visita añade de 0 a 80 ms antes de tocar la salida. La carga y la comprobación visual llevan tiempo adicional. Si aparece una promoción reconocida, se toca fuera del anuncio. El agente comprueba la pantalla antes de repetir el toque y pide intervención si no puede confirmar el regreso. Si las tropas regresan durante la visita, la próxima búsqueda puede demorarse.
 
 ## Capturas, privacidad y actualizaciones
+
+Para empezar desde cero, detén la caza y pulsa **Borrar registros** junto a **Reiniciar**. Al confirmar se elimina todo el historial de caza de la carpeta, incluido el progreso diario de todos los perfiles. Los perfiles, las capturas y el historial de errores se conservan.
 
 En [Límites y herramientas](docs/almacenamiento.png) puedes ver el espacio ocupado, desactivar **Capturas automáticas** o usar **Limpiar capturas**. Al abrir el panel y después de cada guardado se conservan las últimas **10 capturas de error y 20 de depuración**. La depuración se activa con `--debug`. La limpieza respeta las capturas manuales y el texto del historial de errores.
 
